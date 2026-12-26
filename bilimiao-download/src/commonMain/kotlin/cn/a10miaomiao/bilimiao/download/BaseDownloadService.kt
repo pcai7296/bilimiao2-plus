@@ -73,7 +73,7 @@ abstract class BaseDownloadService(
 
     /** 列表快照（线程安全）。 */
     val downloadList: List<BiliDownloadEntryAndPathInfo>
-        get() = synchronized(lock) { _downloadList.toList() }
+        get() = synchronized(lock) { snapshotListLocked() }
 
     private class QueuedTask(
         val pathInfo: BiliDownloadEntryAndPathInfo,
@@ -213,12 +213,23 @@ abstract class BaseDownloadService(
      */
     fun createDownload(biliEntry: BiliDownloadEntryInfo) {
         val entryDir = getDownloadFileDir(biliEntry)
+        val entryDirPath = entryDir.absolutePath
+        val existingIncomplete = synchronized(lock) {
+            _downloadList.firstOrNull {
+                it.entryDirPath == entryDirPath && !it.entry.is_completed
+            }
+        }
+        if (existingIncomplete != null) {
+            // 同一分P已有未完成任务（等待中/暂停/失败/下载中），复用原任务，避免重复条目和覆盖断点
+            enqueue(existingIncomplete)
+            return
+        }
         val entryJsonFile = File(entryDir, "entry.json")
         writeTextAtomic(entryJsonFile, MiaoJson.toJson(biliEntry))
         val biliDownInfo = BiliDownloadEntryAndPathInfo(
             entry = biliEntry,
             pageDirPath = entryDir.parentFile?.absolutePath ?: entryDir.absolutePath,
-            entryDirPath = entryDir.absolutePath,
+            entryDirPath = entryDirPath,
         )
         synchronized(lock) {
             val existingIndex = _downloadList.indexOfFirst { it.entryDirPath == biliDownInfo.entryDirPath }
@@ -672,8 +683,8 @@ abstract class BaseDownloadService(
                     task.state.status = CurrentDownloadInfo.STATUS_COMPLETED
                     completedInfo = task.state.copy()
                     pausedStates.remove(entry.key)
-                    publishStatesLocked()
                     publishListLocked()
+                    publishStatesLocked()
                 }
                 else -> {
                     val status = finalStatus ?: CurrentDownloadInfo.STATUS_PAUSE
@@ -903,9 +914,18 @@ abstract class BaseDownloadService(
     }
 
     private fun publishListLocked() {
-        downloadListFlow.value = _downloadList.toList()
+        downloadListFlow.value = snapshotListLocked()
         downloadListVersion.value = downloadListVersion.value + 1
     }
+
+    /**
+     * 生成不共享可变 entry 的列表快照。
+     *
+     * 否则旧快照里的 entry 会随内部状态一起被修改，StateFlow 的 equals 判定认为列表未变化，
+     * 完成/失败等状态就不会及时推送到界面（表现为下载完成后仍显示“暂停中”）。
+     */
+    private fun snapshotListLocked(): List<BiliDownloadEntryAndPathInfo> =
+        _downloadList.map { it.copy(entry = it.entry.copy()) }
 
     private fun publishStatesLocked() {
         val map = LinkedHashMap<Long, CurrentDownloadInfo>()

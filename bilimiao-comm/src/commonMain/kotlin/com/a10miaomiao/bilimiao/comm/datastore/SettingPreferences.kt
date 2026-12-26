@@ -139,6 +139,8 @@ object SettingPreferences {
     val DownloadMaxRetry = intPreferencesKey("download_max_retry")
     // 限速（KB/s），0 表示不限速
     val DownloadSpeedLimitKbps = intPreferencesKey("download_speed_limit_kbps")
+    // 默认下载画质（B站 qn 值），0 表示自动选择最高可用画质
+    val DownloadDefaultQuality = intPreferencesKey("download_default_quality")
 
     /**
      * Danmaku

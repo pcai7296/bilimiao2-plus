@@ -154,4 +154,6 @@ object SettingConstants {
     const val DOWNLOAD_SPEED_LIMIT_MAX = 16384
     // 单个分片的最小字节数，避免小文件被切出大量微小分片
     const val DOWNLOAD_MIN_CHUNK_BYTES = 8L * 1024 * 1024
+    // 默认下载画质（qn），0 表示自动选择最高可用画质
+    const val DOWNLOAD_DEFAULT_QUALITY_DEFAULT = 0
 }

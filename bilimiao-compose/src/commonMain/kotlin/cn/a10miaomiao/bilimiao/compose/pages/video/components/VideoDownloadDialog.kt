@@ -45,8 +45,8 @@ import bilibili.app.archive.v1.Arc
 import bilibili.app.archive.v1.Page
 import cn.a10miaomiao.bilimiao.compose.components.dialogs.AutoSheetDialogHost
 import cn.a10miaomiao.bilimiao.compose.common.download.DownloadManager
+import cn.a10miaomiao.bilimiao.compose.common.download.DownloadQualityResolver
 import cn.a10miaomiao.bilimiao.compose.common.download.entry.BiliDownloadEntryInfo
-import com.a10miaomiao.bilimiao.comm.network.BiliApiService
 import com.a10miaomiao.bilimiao.comm.utils.NumberUtil
 import com.a10miaomiao.bilimiao.comm.toast.GlobalToaster
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Stable
 class VideoDownloadDialogState(
@@ -61,6 +62,7 @@ class VideoDownloadDialogState(
 ) {
     private var downloadManager: DownloadManager? = null
     private var videoBvid = ""
+    private val directDownloading = mutableSetOf<Long>()
 
     private val _visible = mutableStateOf(false)
     val visible: Boolean get() = _visible.value
@@ -108,6 +110,11 @@ class VideoDownloadDialogState(
         videoArc: Arc,
         videoPages: List<Page>,
     ) {
+        // 单P视频无需弹窗：直接使用默认画质加入下载
+        if (videoPages.size == 1) {
+            downloadSinglePage(manager, bvid, videoArc, videoPages.first())
+            return
+        }
         // 页面内切视频（VideoDetailViewModel.changeVideo）会复用同一个 state 实例，
         // 不清空的话上一个视频的勾选会残留：列表里看不出勾选，但「开始下载(n)」的计数虚高，
         // 且点击后提示的成功条数与实际创建数不符。同一视频重开弹窗则保留上次勾选。
@@ -123,9 +130,61 @@ class VideoDownloadDialogState(
             videoPages.map { it.cid }.toSet()
         )
         videoBvid = bvid
-        if (qualityList.isEmpty() && videoPages.isNotEmpty()) {
+        _qualityList.value = emptyList()
+        _quality.intValue = 0
+        if (videoPages.isNotEmpty()) {
             val videoAid = videoArc.aid.toString()
             getAcceptQuality(videoAid, videoPages[0].cid.toString())
+        }
+    }
+
+    private fun downloadSinglePage(
+        manager: DownloadManager,
+        bvid: String,
+        videoArc: Arc,
+        page: Page,
+    ) {
+        if (getDownloadedList(manager, setOf(page.cid)).contains(page.cid)) {
+            GlobalToaster.show("该视频已下载")
+            return
+        }
+        if (!directDownloading.add(page.cid)) {
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            try {
+                val preferred = DownloadQualityResolver.getPreferredQuality()
+                val resolved = DownloadQualityResolver.resolveVideoQuality(
+                    aid = videoArc.aid.toString(),
+                    cid = page.cid.toString(),
+                    preferredQuality = preferred,
+                )
+                createDownloadEntry(
+                    manager = manager,
+                    videoArc = videoArc,
+                    page = page,
+                    bvid = bvid,
+                    quality = resolved.quality,
+                    description = resolved.description,
+                )
+                withContext(Dispatchers.Main) {
+                    val fallbackHint = if (resolved.fallbackFrom != null) {
+                        "（默认画质不可用，已回退最高可用）"
+                    } else {
+                        ""
+                    }
+                    GlobalToaster.show("已加入下载队列：${resolved.description}$fallbackHint")
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                withContext(Dispatchers.Main) {
+                    GlobalToaster.show("获取下载画质失败，请稍后重试")
+                }
+            } finally {
+                withContext(Dispatchers.Main) {
+                    directDownloading.remove(page.cid)
+                }
+            }
         }
     }
 
@@ -145,15 +204,21 @@ class VideoDownloadDialogState(
         cid: String,
     ) = scope.launch(Dispatchers.IO) {
         try {
-            val res = BiliApiService.playerAPI.getVideoPalyUrl(
-                aid, cid, 64, fnval = 4048
+            val preferred = DownloadQualityResolver.getPreferredQuality()
+            val resolved = DownloadQualityResolver.resolveVideoQuality(
+                aid = aid,
+                cid = cid,
+                preferredQuality = preferred,
             )
-            val acceptDescription = res.accept_description
-            _qualityList.value = res.accept_quality.mapIndexed { index, q ->
-                q to (acceptDescription.getOrNull(index) ?: q.toString())
+            _qualityList.value = resolved.options.map {
+                it.quality to it.description
             }
+            _quality.intValue = resolved.quality
         } catch (e: Exception) {
             e.printStackTrace()
+            withContext(Dispatchers.Main) {
+                showSnackbar("获取画质失败")
+            }
         }
     }
 
@@ -226,6 +291,24 @@ class VideoDownloadDialogState(
         videoArc: Arc,
         page: Page,
     ) {
+        createDownloadEntry(
+            manager = manager,
+            videoArc = videoArc,
+            page = page,
+            bvid = videoBvid,
+            quality = quality,
+            description = description,
+        )
+    }
+
+    private fun createDownloadEntry(
+        manager: DownloadManager,
+        videoArc: Arc,
+        page: Page,
+        bvid: String,
+        quality: Int,
+        description: String,
+    ) {
         val pageData = BiliDownloadEntryInfo.PageInfo(
             cid = page.cid,
             page = page.page,
@@ -264,7 +347,7 @@ class VideoDownloadDialogState(
             season_id = null,
             ep = null,
             source = null,
-            bvid = videoBvid,
+            bvid = bvid,
             owner_id = videoArc.author?.mid ?: 0L,
             page_data = pageData
         )

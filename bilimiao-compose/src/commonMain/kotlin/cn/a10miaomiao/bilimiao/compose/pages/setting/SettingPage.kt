@@ -239,7 +239,7 @@ private fun SettingPageContent(
                     Text("下载设置")
                 },
                 summary = {
-                    Text("并发任务、分片连接、重试与限速")
+                    Text("默认画质、并发任务、分片连接、重试与限速")
                 },
                 onClick = viewModel::toDownloadSettingPage,
             )

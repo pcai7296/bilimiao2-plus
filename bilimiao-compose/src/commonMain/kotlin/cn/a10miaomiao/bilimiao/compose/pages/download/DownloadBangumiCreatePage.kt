@@ -14,8 +14,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.a10miaomiao.bilimiao.compose.common.toColorInt
-import com.a10miaomiao.bilimiao.comm.datastore.SettingPreferences
-import com.a10miaomiao.bilimiao.comm.datastore.mapPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.a10miaomiao.bilimiao.compose.base.ComposePage
@@ -24,6 +22,7 @@ import cn.a10miaomiao.bilimiao.compose.common.entity.FlowPaginationInfo
 import cn.a10miaomiao.bilimiao.compose.common.localContentInsets
 import cn.a10miaomiao.bilimiao.compose.common.mypage.PageConfig
 import cn.a10miaomiao.bilimiao.compose.common.download.DownloadManager
+import cn.a10miaomiao.bilimiao.compose.common.download.DownloadQualityResolver
 import cn.a10miaomiao.bilimiao.compose.common.download.entry.BiliDownloadEntryInfo
 import com.a10miaomiao.bilimiao.comm.entity.ResponseData
 import com.a10miaomiao.bilimiao.comm.entity.ResponseResult
@@ -119,16 +118,16 @@ internal class DownloadBangumiCreatePageViewModel(
         cid: String,
     ) = viewModelScope.launch(Dispatchers.IO) {
         try {
-            val quality = SettingPreferences.mapPreferences {
-                it[SettingPreferences.PlayerQuality] ?: 64
-            }
-            val res = BiliApiService.playerAPI.getBangumiUrl(
-                epId, cid, quality, fnval = 4048
+            val preferred = DownloadQualityResolver.getPreferredQuality()
+            val resolved = DownloadQualityResolver.resolveBangumiQuality(
+                epId = epId,
+                cid = cid,
+                preferredQuality = preferred,
             )
             acceptQuality.value = QualityInfo(
-                acceptQuality = res.accept_quality,
-                acceptDescription = res.accept_description,
-                quality = res.quality
+                acceptQuality = resolved.options.map { it.quality },
+                acceptDescription = resolved.options.map { it.description },
+                quality = resolved.quality,
             )
         } catch (e: Exception) {
             e.printStackTrace()
