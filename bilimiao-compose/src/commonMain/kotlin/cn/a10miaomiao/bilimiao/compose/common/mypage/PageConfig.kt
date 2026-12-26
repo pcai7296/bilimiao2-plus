@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.debounce
 private var _configId = 0
 interface OnMyPageListener {
     fun onMenuItemClick(menuItem: MenuItemPropInfo)
+    fun onMenuItemLongClick(menuItem: MenuItemPropInfo)
     fun onSearchSelfPage(keyword: String)
 }
 
@@ -72,6 +73,12 @@ class PageConfigState {
         listener.onMenuItemClick(menuItem)
     }
 
+    fun onMenuItemLongClick(menuItem: MenuItemPropInfo) {
+        val id = configFlow.value.id
+        val listener = listenerMap[id] ?: return
+        listener.onMenuItemLongClick(menuItem)
+    }
+
     fun onSearchSelfPage(keyword: String) {
         val id = configFlow.value.id
         val listener = listenerMap[id] ?: return
@@ -119,16 +126,21 @@ fun PageConfig(
 fun PageListener(
     configId: Int,
     onSearchSelfPage: ((keyword: String) -> Unit)? = null,
-    onMenuItemClick: ((menuItem: MenuItemPropInfo) -> Unit)? = null
+    onMenuItemClick: ((menuItem: MenuItemPropInfo) -> Unit)? = null,
+    onMenuItemLongClick: ((menuItem: MenuItemPropInfo) -> Unit)? = null,
 ) {
     val pageConfigInfo = LocalPageConfigState.current
     if (configId == -1 || pageConfigInfo == null) {
         return
     }
-    DisposableEffect(configId, onSearchSelfPage, onMenuItemClick) {
+    DisposableEffect(configId, onSearchSelfPage, onMenuItemClick, onMenuItemLongClick) {
         val listener = object : OnMyPageListener {
             override fun onMenuItemClick(menuItem: MenuItemPropInfo) {
                 onMenuItemClick?.invoke(menuItem)
+            }
+
+            override fun onMenuItemLongClick(menuItem: MenuItemPropInfo) {
+                onMenuItemLongClick?.invoke(menuItem)
             }
 
             override fun onSearchSelfPage(keyword: String) {

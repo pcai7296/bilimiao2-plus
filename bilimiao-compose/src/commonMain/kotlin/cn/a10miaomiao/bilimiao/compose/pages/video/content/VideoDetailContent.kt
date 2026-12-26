@@ -188,7 +188,8 @@ fun VideoDetailContent(
         )
         PageListener(
             configId = pageConfig,
-            onMenuItemClick = viewModel::menuItemClick
+            onMenuItemClick = viewModel::menuItemClick,
+            onMenuItemLongClick = viewModel::menuItemLongClick,
         )
     }
 

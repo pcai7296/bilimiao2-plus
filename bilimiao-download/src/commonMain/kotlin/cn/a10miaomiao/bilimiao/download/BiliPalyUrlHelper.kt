@@ -43,7 +43,16 @@ object BiliPalyUrlHelper {
         entry: BiliDownloadEntryInfo,
         pageData: BiliDownloadEntryInfo.PageInfo,
     ): BiliDownloadMediaFileInfo {
-        videoPlayUrlGrpc(entry, pageData)?.let {
+        val grpcResult = try {
+            videoPlayUrlGrpc(entry, pageData)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        grpcResult?.let { return it }
+        // 未登录时 APP 接口/ gRPC 只给 480P，TV 接口可以匿名拿到 1080P
+        videoPlayUrlTv(entry, pageData)?.let {
             return it
         }
         val res = BiliApiService.playerAPI
@@ -60,6 +69,8 @@ object BiliPalyUrlHelper {
         val dash = res.dash
         if (dash != null) {
             val videoDash = dash.video.firstOrNull {
+                it.id == entry.prefered_video_quality
+            } ?: dash.video.firstOrNull {
                 it.id == res.quality
             } ?: dash.video.first()
             val videoFile = BiliDownloadMediaFileInfo.Type2File(
@@ -302,7 +313,12 @@ object BiliPalyUrlHelper {
         }
         val stream = availableStreamList.firstOrNull {
             it.streamInfo?.quality == quality
-        } ?: availableStreamList.firstOrNull() ?: return null
+        } ?: if (quality <= 0) {
+            availableStreamList.firstOrNull()
+        } else {
+            // 当前账号拿不到请求的清晰度时返回 null，让调用方尝试 TV/Web 接口
+            null
+        } ?: return null
         val streamContent = stream.content ?: return null
         val streamInfo = stream.streamInfo ?: return null
         when (streamContent) {
@@ -397,6 +413,76 @@ object BiliPalyUrlHelper {
                 )
             }
         }
+    }
+
+    /**
+     * TV 端接口（云视听小电视）的播放地址。
+     *
+     * 匿名状态可以拿到 1080P；只有确实拿到请求的清晰度才返回，否则交给后续通道兜底。
+     */
+    private suspend fun videoPlayUrlTv(
+        entry: BiliDownloadEntryInfo,
+        pageData: BiliDownloadEntryInfo.PageInfo,
+    ): BiliDownloadMediaFileInfo? {
+        if (entry.media_type == 1) return null
+        val res = try {
+            BiliApiService.playerAPI.getVideoTvPlayUrl(
+                avid = entry.avid!!.toString(),
+                cid = pageData.cid.toString(),
+                quality = entry.prefered_video_quality,
+                fnval = 4048,
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
+        val dash = res.dash ?: return null
+        val videoDash = dash.video.firstOrNull {
+            it.id == entry.prefered_video_quality
+        } ?: return null
+        val videoFile = BiliDownloadMediaFileInfo.Type2File(
+            id = videoDash.id,
+            base_url = videoDash.base_url,
+            backup_url = videoDash.backup_url,
+            bandwidth = videoDash.bandwidth,
+            codecid = videoDash.codecid,
+            size = 0,
+            md5 = "",
+            no_rexcode = false,
+            frame_rate = videoDash.frame_rate,
+            width = videoDash.width,
+            height = videoDash.height,
+            dash_drm_type = 0,
+        )
+        val audioFileList = dash.audio
+            ?.firstOrNull()
+            ?.let { audioDash ->
+                listOf(
+                    BiliDownloadMediaFileInfo.Type2File(
+                        id = audioDash.id,
+                        base_url = audioDash.base_url,
+                        backup_url = audioDash.backup_url,
+                        bandwidth = audioDash.bandwidth,
+                        codecid = audioDash.codecid,
+                        size = 0,
+                        md5 = "",
+                        no_rexcode = false,
+                        frame_rate = audioDash.frame_rate,
+                        width = audioDash.width,
+                        height = audioDash.height,
+                        dash_drm_type = 0,
+                    )
+                )
+            }
+            .orEmpty()
+        return BiliDownloadMediaFileInfo.Type2(
+            duration = dash.duration,
+            video = listOf(videoFile),
+            audio = audioFileList,
+            referer = DEFAULT_REFERER,
+            user_agent = DEFAULT_USER_AGENT,
+        )
     }
 
     private suspend fun bangumiPlayUrlGrpc(

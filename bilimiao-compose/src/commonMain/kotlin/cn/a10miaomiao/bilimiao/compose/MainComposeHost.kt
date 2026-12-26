@@ -355,6 +355,9 @@ fun MainComposeHost(
         appBarState.setOnMenuItemClickListener {
             pageConfigState.onMenuItemClick(it.toPropInfo())
         }
+        appBarState.setOnMenuItemLongClickListener {
+            pageConfigState.onMenuItemLongClick(it.toPropInfo())
+        }
     }
     LaunchedEffect(startViewState, pageConfigState) {
         pageConfigState.openSearch = {

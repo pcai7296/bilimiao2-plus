@@ -703,6 +703,7 @@ fun ComposeScaffold(
                             onBackClick = { appBarState._onBackClick?.invoke() },
                             onMenuClick = { appBarState._onMenuClick?.invoke() },
                             onMenuItemClick = { appBarState._onMenuItemClick?.invoke(it) },
+                            onMenuItemLongClick = { appBarState._onMenuItemLongClick?.invoke(it) },
                             onPointerClick = { appBarState._onPointerClick?.invoke() },
                             onExchangeClick = { appBarState._onExchangeClick?.invoke() },
                             // 返回键长按：有动作时弹网格面板，无动作时回调宿主（例如直接回首页）
@@ -732,6 +733,7 @@ fun ComposeScaffold(
                             onBackClick = { appBarState._onBackClick?.invoke() },
                             onMenuClick = { appBarState._onMenuClick?.invoke() },
                             onMenuItemClick = { appBarState._onMenuItemClick?.invoke(it) },
+                            onMenuItemLongClick = { appBarState._onMenuItemLongClick?.invoke(it) },
                             onPointerClick = { appBarState._onPointerClick?.invoke() },
                             onExchangeClick = { appBarState._onExchangeClick?.invoke() },
                             // 返回键长按：有动作时弹网格面板（横屏向右弹），无动作时回调宿主

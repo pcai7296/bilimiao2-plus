@@ -92,6 +92,7 @@ internal fun VerticalAppBarMenus(
     checkedKey: Int?,
     appBarState: AppBarState,
     onMenuItemClick: (MenuItemData) -> Unit,
+    onMenuItemLongClick: (MenuItemData) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val anchors = remember { mutableStateMapOf<String, MenuAnchor>() }
@@ -117,6 +118,7 @@ internal fun VerticalAppBarMenus(
                     checked = checkedKey == menuItem.key,
                     appBarState = appBarState,
                     onMenuItemClick = onMenuItemClick,
+                    onMenuItemLongClick = onMenuItemLongClick,
                     path = itemPath,
                     onAnchorChanged = { anchors[itemPath.toPathKey()] = it },
                     modifier = Modifier.animateItem(),
@@ -140,6 +142,7 @@ internal fun HorizontalAppBarMenus(
     checkedKey: Int?,
     appBarState: AppBarState,
     onMenuItemClick: (MenuItemData) -> Unit,
+    onMenuItemLongClick: (MenuItemData) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val anchors = remember { mutableStateMapOf<String, MenuAnchor>() }
@@ -164,6 +167,7 @@ internal fun HorizontalAppBarMenus(
                     checked = checkedKey == menuItem.key,
                     appBarState = appBarState,
                     onMenuItemClick = onMenuItemClick,
+                    onMenuItemLongClick = onMenuItemLongClick,
                     path = itemPath,
                     onAnchorChanged = { anchors[itemPath.toPathKey()] = it },
                     modifier = Modifier.fillMaxWidth().animateItem(),
@@ -187,6 +191,7 @@ private fun VerticalTopLevelMenuItem(
     checked: Boolean,
     appBarState: AppBarState,
     onMenuItemClick: (MenuItemData) -> Unit,
+    onMenuItemLongClick: (MenuItemData) -> Unit,
     path: List<Int>,
     onAnchorChanged: (MenuAnchor) -> Unit,
     modifier: Modifier = Modifier,
@@ -197,6 +202,7 @@ private fun VerticalTopLevelMenuItem(
         checked = checked,
         appBarState = appBarState,
         onMenuItemClick = onMenuItemClick,
+        onMenuItemLongClick = onMenuItemLongClick,
         path = path,
         onAnchorChanged = onAnchorChanged,
         modifier = modifier,
@@ -211,6 +217,7 @@ private fun HorizontalTopLevelMenuItem(
     checked: Boolean,
     appBarState: AppBarState,
     onMenuItemClick: (MenuItemData) -> Unit,
+    onMenuItemLongClick: (MenuItemData) -> Unit,
     path: List<Int>,
     onAnchorChanged: (MenuAnchor) -> Unit,
     modifier: Modifier = Modifier,
@@ -221,6 +228,7 @@ private fun HorizontalTopLevelMenuItem(
         checked = checked,
         appBarState = appBarState,
         onMenuItemClick = onMenuItemClick,
+        onMenuItemLongClick = onMenuItemLongClick,
         path = path,
         onAnchorChanged = onAnchorChanged,
         modifier = modifier,
@@ -235,6 +243,7 @@ private fun TopLevelTreeMenuItem(
     checked: Boolean,
     appBarState: AppBarState,
     onMenuItemClick: (MenuItemData) -> Unit,
+    onMenuItemLongClick: (MenuItemData) -> Unit,
     path: List<Int>,
     onAnchorChanged: (MenuAnchor) -> Unit,
     modifier: Modifier = Modifier,
@@ -268,6 +277,11 @@ private fun TopLevelTreeMenuItem(
             expandable = hasChildren,
             expanded = expanded,
             onClick = onClick,
+            onLongClick = if (!hasChildren) {
+                { onMenuItemLongClick(data) }
+            } else {
+                null
+            },
             modifier = anchorModifier,
             checkable = menuCheckable,
         )
@@ -278,6 +292,11 @@ private fun TopLevelTreeMenuItem(
             expandable = hasChildren,
             expanded = expanded,
             onClick = onClick,
+            onLongClick = if (!hasChildren) {
+                { onMenuItemLongClick(data) }
+            } else {
+                null
+            },
             modifier = anchorModifier,
             checkable = menuCheckable,
         )

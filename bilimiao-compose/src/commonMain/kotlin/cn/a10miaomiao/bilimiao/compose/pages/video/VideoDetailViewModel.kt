@@ -618,4 +618,21 @@ class VideoDetailViewModel(
             }
         }
     }
+
+    /**
+     * 菜单项长按：视频详情的下载项长按必定弹出分P/画质选择弹窗，即使视频只有单个分P。
+     */
+    fun menuItemLongClick(item: MenuItemPropInfo) {
+        if (item.key != MenuKeys.download) return
+        val videoDetail = detailData.value ?: return
+        val videoArc = videoDetail.getArcData() ?: return
+        val viewPages = videoDetail.getPages()
+        downloadDialogState.show(
+            downloadManager,
+            videoDetail.getBvid(),
+            videoArc,
+            viewPages,
+            forceDialog = true,
+        )
+    }
 }

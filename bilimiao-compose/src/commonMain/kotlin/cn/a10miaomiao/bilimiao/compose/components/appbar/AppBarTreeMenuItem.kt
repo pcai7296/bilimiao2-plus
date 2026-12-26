@@ -1,6 +1,9 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package cn.a10miaomiao.bilimiao.compose.components.appbar
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ internal fun VerticalTopLevelAppBarTreeMenuItem(
     expandable: Boolean,
     expanded: Boolean,
     onClick: (MenuItemData) -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     checkable: Boolean = false,
 ) {
@@ -44,8 +48,15 @@ internal fun VerticalTopLevelAppBarTreeMenuItem(
             .widthIn(min = AppBarConfig.MenuItemMinWidth)
             .fillMaxHeight()
             .clip(RoundedCornerShape(8.dp))
-            .clickable(
-                onClick = { onClick(data) }
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        onClick = { onClick(data) },
+                        onLongClick = onLongClick,
+                    )
+                } else {
+                    Modifier.clickable(onClick = { onClick(data) })
+                }
             )
             .padding(
                 start = AppBarConfig.NavigationPadding,
@@ -72,6 +83,7 @@ internal fun HorizontalTopLevelAppBarTreeMenuItem(
     expandable: Boolean,
     expanded: Boolean,
     onClick: (MenuItemData) -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     checkable: Boolean = false,
 ) {
@@ -80,8 +92,15 @@ internal fun HorizontalTopLevelAppBarTreeMenuItem(
 
     Row(
         modifier = modifier
-            .clickable(
-                onClick = { onClick(data) }
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        onClick = { onClick(data) },
+                        onLongClick = onLongClick,
+                    )
+                } else {
+                    Modifier.clickable(onClick = { onClick(data) })
+                }
             )
             .padding(AppBarConfig.NavigationPadding)
             .appBarMenuItemSemantics(data),

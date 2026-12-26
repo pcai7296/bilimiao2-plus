@@ -73,6 +73,7 @@ fun AppBarHorizontal(
     onBackClick: () -> Unit = {},
     onMenuClick: () -> Unit = {},
     onMenuItemClick: (MenuItemData) -> Unit = {},
+    onMenuItemLongClick: (MenuItemData) -> Unit = {},
     onPointerClick: () -> Unit = {},
     onExchangeClick: () -> Unit = {},
     onBackLongClick: () -> Unit = {},
@@ -161,6 +162,7 @@ fun AppBarHorizontal(
                     checkedKey = checkedKey,
                     appBarState = appBarState,
                     onMenuItemClick = onMenuItemClick,
+                    onMenuItemLongClick = onMenuItemLongClick,
                 )
             }
         }

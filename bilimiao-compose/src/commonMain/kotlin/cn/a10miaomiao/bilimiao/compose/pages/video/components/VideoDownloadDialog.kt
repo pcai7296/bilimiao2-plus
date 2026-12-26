@@ -109,9 +109,10 @@ class VideoDownloadDialogState(
         bvid: String,
         videoArc: Arc,
         videoPages: List<Page>,
+        forceDialog: Boolean = false,
     ) {
         // 单P视频无需弹窗：直接使用默认画质加入下载
-        if (videoPages.size == 1) {
+        if (videoPages.size == 1 && !forceDialog) {
             downloadSinglePage(manager, bvid, videoArc, videoPages.first())
             return
         }
@@ -130,6 +131,12 @@ class VideoDownloadDialogState(
             videoPages.map { it.cid }.toSet()
         )
         videoBvid = bvid
+        if (forceDialog && videoPages.size == 1) {
+            val page = videoPages.first()
+            if (!_downloadedSet.value.contains(page.cid) && !_checkedMap.containsKey(page.cid)) {
+                _checkedMap[page.cid] = 0
+            }
+        }
         _qualityList.value = emptyList()
         _quality.intValue = 0
         if (videoPages.isNotEmpty()) {

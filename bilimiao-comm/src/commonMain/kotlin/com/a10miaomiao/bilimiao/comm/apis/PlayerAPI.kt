@@ -83,6 +83,48 @@ class PlayerAPI {
     }
 
     /**
+     * 通过 TV 端接口获取播放地址。
+     *
+     * 未登录时 APP 接口只下发 480P 以下的 DASH 流，TV 接口（云视听小电视）可以匿名拿到
+     * 1080P 以内的清晰度。签名为 md5(完整查询串 + TvAppSecret)。
+     */
+    suspend fun getVideoTvPlayUrl(
+        avid: String,
+        cid: String,
+        quality: Int = 64,
+        fnval: Int = 4048,
+    ): PlayurlData {
+        val ts = (Clock.System.now().toEpochMilliseconds() / 1000).toString()
+        val query = buildString {
+            append("appkey=").append(TV_APP_KEY)
+            append("&build=106500")
+            append("&cid=").append(cid)
+            append("&device=android")
+            append("&fnval=").append(fnval)
+            append("&fnver=0")
+            append("&fourk=1")
+            append("&is_proj=1")
+            append("&mid=0")
+            append("&mobi_app=android_tv_yst")
+            append("&object_id=").append(avid)
+            append("&platform=android")
+            append("&playurl_type=1")
+            append("&qn=").append(quality)
+            append("&ts=").append(ts)
+        }
+        val sign = ApiHelper.getMD5(query + TV_APP_SECRET)
+        val res = MiaoHttp.request {
+            url = "$TV_API_HOST/x/tv/playurl?$query&sign=$sign"
+            headers.putAll(getVideoHeaders(avid))
+        }.awaitCall().json<ResponseData<PlayurlData>>()
+        if (res.isSuccess) {
+            return res.requireData()
+        } else {
+            throw Exception(res.message)
+        }
+    }
+
+    /**
      * 获取番剧播放地址
      */
     suspend fun getBangumiUrl(
@@ -223,7 +265,7 @@ class PlayerAPI {
         val accept_quality: List<Int> = emptyList(),
         val format: String = "",
         val from: String = "",
-        val message: String,
+        val message: String = "",
         val quality: Int = 0,
         val result: String = "",
         val seek_param: String = "",
@@ -287,5 +329,11 @@ class PlayerAPI {
         val initialization: String,
         val index_range: String,
     )
+
+    companion object {
+        private const val TV_API_HOST = "https://api.snm0516.aisee.tv"
+        private const val TV_APP_KEY = "4409e2ce8ffd12b8"
+        private const val TV_APP_SECRET = "59b43e04ad6965f34319062b478f83dd"
+    }
 
 }

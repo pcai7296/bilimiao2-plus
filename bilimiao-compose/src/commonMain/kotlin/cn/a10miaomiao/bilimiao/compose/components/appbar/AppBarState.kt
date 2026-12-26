@@ -79,6 +79,7 @@ class AppBarState {
     internal var _onBackClick: (() -> Unit)? = null
     internal var _onMenuClick: (() -> Unit)? = null
     internal var _onMenuItemClick: ((MenuItemData) -> Unit)? = null
+    internal var _onMenuItemLongClick: ((MenuItemData) -> Unit)? = null
     internal var _onPointerClick: (() -> Unit)? = null
     internal var _onExchangeClick: (() -> Unit)? = null
 
@@ -130,6 +131,11 @@ class AppBarState {
     // 设置菜单项点击事件
     fun setOnMenuItemClickListener(listener: (MenuItemData) -> Unit) {
         _onMenuItemClick = listener
+    }
+
+    // 设置菜单项长按事件
+    fun setOnMenuItemLongClickListener(listener: (MenuItemData) -> Unit) {
+        _onMenuItemLongClick = listener
     }
 
     // 设置指针点击事件

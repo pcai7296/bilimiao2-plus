@@ -77,6 +77,7 @@ fun AppBar(
     onBackClick: () -> Unit = {},
     onMenuClick: () -> Unit = {},
     onMenuItemClick: (MenuItemData) -> Unit = {},
+    onMenuItemLongClick: (MenuItemData) -> Unit = {},
     onPointerClick: () -> Unit = {},
     onExchangeClick: () -> Unit = {},
     onBackLongClick: () -> Unit = {},
@@ -138,6 +139,7 @@ fun AppBar(
                     onBackClick = onBackClick,
                     onMenuClick = onMenuClick,
                     onMenuItemClick = onMenuItemClick,
+                    onMenuItemLongClick = onMenuItemLongClick,
                     onPointerClick = onPointerClick,
                     onExchangeClick = onExchangeClick,
                     onBackLongClick = onBackLongClick,
@@ -191,6 +193,7 @@ private fun AppBarMenuRow(
     onBackClick: () -> Unit,
     onMenuClick: () -> Unit,
     onMenuItemClick: (MenuItemData) -> Unit,
+    onMenuItemLongClick: (MenuItemData) -> Unit,
     onPointerClick: () -> Unit,
     onExchangeClick: () -> Unit,
     onBackLongClick: () -> Unit,
@@ -257,6 +260,7 @@ private fun AppBarMenuRow(
                 checkedKey = checkedKey,
                 appBarState = appBarState,
                 onMenuItemClick = onMenuItemClick,
+                onMenuItemLongClick = onMenuItemLongClick,
             )
         }
     }

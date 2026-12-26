@@ -5,6 +5,8 @@ import com.a10miaomiao.bilimiao.comm.datastore.SettingConstants
 import com.a10miaomiao.bilimiao.comm.datastore.SettingPreferences
 import com.a10miaomiao.bilimiao.comm.datastore.mapPreferences
 import com.a10miaomiao.bilimiao.comm.network.BiliApiService
+import com.a10miaomiao.bilimiao.comm.platform.PlatformProviders
+import kotlinx.coroutines.CancellationException
 
 /** 下载画质档位。 */
 data class DownloadQualityOption(
@@ -38,6 +40,9 @@ object DownloadQualityResolver {
     private const val PROBE_AID = "816322998"
     private const val PROBE_CID = "853528916"
     private const val MAX_QUALITY = 127
+
+    /** 未登录免费上限：1080P（TV 接口匿名可拿到 1080P）。 */
+    private const val FREE_MAX_QUALITY = 80
 
     private val QUALITY_LABELS = linkedMapOf(
         127 to "8K 超高清",
@@ -77,28 +82,21 @@ object DownloadQualityResolver {
     /**
      * 用当前登录态探测账号可下载的画质档位。
      */
-    suspend fun probeLoginQualities(): List<DownloadQualityOption> {
-        val res = BiliApiService.playerAPI.getVideoPalyUrl(
-            avid = PROBE_AID,
-            cid = PROBE_CID,
-            quality = MAX_QUALITY,
-            fnval = 4048,
-        )
-        return buildOptions(res)
-    }
+    suspend fun probeLoginQualities(): List<DownloadQualityOption> =
+        mergeOptions(fetchVideoPlayurls(PROBE_AID, PROBE_CID))
 
     suspend fun resolveVideoQuality(
         aid: String,
         cid: String,
         preferredQuality: Int,
     ): ResolvedDownloadQuality {
-        val res = BiliApiService.playerAPI.getVideoPalyUrl(
-            avid = aid,
-            cid = cid,
-            quality = MAX_QUALITY,
-            fnval = 4048,
+        val results = fetchVideoPlayurls(aid, cid)
+        val options = mergeOptions(results)
+        return resolveFromOptions(
+            options = options,
+            preferredQuality = preferredQuality,
+            fallbackQualities = results.mapNotNull { it.quality.takeIf { q -> q > 0 } },
         )
-        return resolveFrom(res, preferredQuality)
     }
 
     suspend fun resolveBangumiQuality(
@@ -119,19 +117,23 @@ object DownloadQualityResolver {
         res: PlayerAPI.PlayurlData,
         preferredQuality: Int,
     ): ResolvedDownloadQuality {
-        val options = buildOptions(res)
-        val actualQualities = actualDashQualities(res)
-        val available = if (actualQualities.isNotEmpty()) {
-            actualQualities
-        } else {
-            // 没有 DASH 流时退化为服务端实际返回的画质
-            listOfNotNull(res.quality.takeIf { it > 0 })
-        }
+        return resolveFromOptions(
+            options = buildOptions(res),
+            preferredQuality = preferredQuality,
+            fallbackQualities = listOfNotNull(res.quality.takeIf { it > 0 }),
+        )
+    }
+
+    private fun resolveFromOptions(
+        options: List<DownloadQualityOption>,
+        preferredQuality: Int,
+        fallbackQualities: List<Int>,
+    ): ResolvedDownloadQuality {
+        val available = options.map { it.quality }
         val selected = when {
             preferredQuality > AUTO_QUALITY && preferredQuality in available -> preferredQuality
             available.isNotEmpty() -> available.first()
-            options.isNotEmpty() -> options.first().quality
-            res.quality > 0 -> res.quality
+            fallbackQualities.isNotEmpty() -> fallbackQualities.first()
             else -> 64
         }
         val description = options.firstOrNull { it.quality == selected }?.description
@@ -146,6 +148,71 @@ object DownloadQualityResolver {
                 null
             },
         )
+    }
+
+    /**
+     * APP 接口负责账号登录态下的高档位，TV 接口负责免登录时的 1080P 上限。
+     * 两者合并取并集，任一失败不影响另一个；都失败才抛错。
+     */
+    private suspend fun fetchVideoPlayurls(
+        aid: String,
+        cid: String,
+    ): List<PlayerAPI.PlayurlData> {
+        val results = mutableListOf<PlayerAPI.PlayurlData>()
+        var lastError: Throwable? = null
+        try {
+            results.add(
+                BiliApiService.playerAPI.getVideoPalyUrl(
+                    avid = aid,
+                    cid = cid,
+                    quality = MAX_QUALITY,
+                    fnval = 4048,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lastError = e
+        }
+        try {
+            results.add(
+                BiliApiService.playerAPI.getVideoTvPlayUrl(
+                    avid = aid,
+                    cid = cid,
+                    quality = MAX_QUALITY,
+                    fnval = 4048,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lastError = e
+        }
+        if (results.isEmpty()) {
+            throw lastError ?: IllegalStateException("获取可用画质失败")
+        }
+        return results
+    }
+
+    private fun mergeOptions(results: List<PlayerAPI.PlayurlData>): List<DownloadQualityOption> {
+        val descriptions = mutableMapOf<Int, String>()
+        results.forEach { descriptions.putAll(buildDescriptionMap(it)) }
+        val actual = results
+            .flatMap { actualDashQualities(it) }
+            .distinct()
+            .sortedDescending()
+        val fallback = results
+            .flatMap { res -> res.accept_quality.filter { it > 0 } }
+            .distinct()
+            .sortedDescending()
+        val rawQualities = when {
+            actual.isNotEmpty() -> actual
+            fallback.isNotEmpty() -> fallback
+            else -> results.mapNotNull { it.quality.takeIf { q -> q > 0 } }
+        }
+        return freeCapQualities(rawQualities).map {
+            DownloadQualityOption(it, descriptions[it] ?: labelOf(it))
+        }
     }
 
     private fun actualDashQualities(res: PlayerAPI.PlayurlData): List<Int> =
@@ -168,9 +235,19 @@ object DownloadQualityResolver {
                 .sortedDescending()
                 .ifEmpty { listOfNotNull(res.quality.takeIf { it > 0 }) }
         }
-        return qualities.map {
+        return freeCapQualities(qualities).map {
             DownloadQualityOption(it, descriptions[it] ?: labelOf(it))
         }
+    }
+
+    private fun isLoggedIn(): Boolean {
+        val cookie = PlatformProviders.cookieProvider.getCookie("https://api.bilibili.com/")
+        return cookie.contains("SESSDATA=", ignoreCase = true)
+    }
+
+    private fun freeCapQualities(qualities: List<Int>): List<Int> {
+        if (isLoggedIn()) return qualities
+        return qualities.filter { it <= FREE_MAX_QUALITY }
     }
 
     private fun buildDescriptionMap(res: PlayerAPI.PlayurlData): Map<Int, String> {

@@ -28,6 +28,7 @@ import cn.a10miaomiao.bilimiao.compose.pages.download.components.DownloadListIte
 import cn.a10miaomiao.bilimiao.compose.pages.video.VideoDetailPage
 import com.a10miaomiao.bilimiao.comm.mypage.myMenu
 import com.a10miaomiao.bilimiao.comm.toast.GlobalToaster
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -67,6 +68,8 @@ internal class DownloadListPageViewModel(
         get() = downloadManager.downloadStates
     val isReady: StateFlow<Boolean>
         get() = downloadManager.isReady
+    private val _status = MutableStateFlow(0)
+    val status: StateFlow<Int> = _status
     var downloadPath = ""
 
     init {
@@ -169,6 +172,10 @@ internal class DownloadListPageViewModel(
         downloadManager.resumeAll()
     }
 
+    fun setStatus(value: Int) {
+        _status.value = value
+    }
+
     fun openBiliDownOutGithubWebsite() {
         openUrl("https://github.com/10miaomiao/bili-down-out")
     }
@@ -198,10 +205,9 @@ internal fun DownloadListPageContent(
     )
     val windowInsets = localContentInsets()
 
-    var status by remember { mutableStateOf(0) }
+    val status by viewModel.status.collectAsState()
     val downloadList by viewModel.downloadList.collectAsState()
     val downloadStates by viewModel.downloadStates.collectAsState()
-    val isReady by viewModel.isReady.collectAsState()
     val groupedList = remember(downloadList) {
         viewModel.groupDownloadList(downloadList)
     }
@@ -320,17 +326,17 @@ internal fun DownloadListPageContent(
             ) {
                 FilterChip(
                     selected = status == 0,
-                    onClick = { status = 0 },
+                    onClick = { viewModel.setStatus(0) },
                     label = { Text(text = "全部 (${groupedList.size})") }
                 )
                 FilterChip(
                     selected = status == 1,
-                    onClick = { status = 1 },
+                    onClick = { viewModel.setStatus(1) },
                     label = { Text(text = "下载中 ($downloadingCount)") }
                 )
                 FilterChip(
                     selected = status == 2,
-                    onClick = { status = 2 },
+                    onClick = { viewModel.setStatus(2) },
                     label = { Text(text = "已完成 ($completedCount)") }
                 )
                 if (totalSizeText.isNotBlank()) {
@@ -379,42 +385,31 @@ internal fun DownloadListPageContent(
         }
         if (list.isEmpty()) {
             item(key = "empty_state") {
-                if (!isReady) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 80.dp),
-                        contentAlignment = Alignment.Center,
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 80.dp, horizontal = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CircularProgressIndicator()
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 80.dp, horizontal = 24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(48.dp),
-                                tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                            )
-                            Text(
-                                text = when (status) {
-                                    1 -> "没有正在下载的任务"
-                                    2 -> "没有已完成的缓存"
-                                    else -> "暂无下载任务"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.outline,
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(48.dp),
+                            tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                        )
+                        Text(
+                            text = when (status) {
+                                1 -> "没有正在下载的任务"
+                                2 -> "没有已完成的缓存"
+                                else -> "暂无下载任务"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
                     }
                 }
             }
