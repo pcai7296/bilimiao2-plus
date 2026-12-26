@@ -42,12 +42,15 @@ import com.a10miaomiao.bilimiao.comm.delegate.player.BasePlayerDelegate
 import com.a10miaomiao.bilimiao.comm.toast.GlobalToaster
 import com.a10miaomiao.bilimiao.comm.utils.UrlUtil
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.painterResource
 import org.kodein.di.DI
 import org.kodein.di.DIAware
 import org.kodein.di.instance
+import cn.a10miaomiao.bilimiao.compose.common.download.entry.BiliDownloadEntryAndPathInfo
 
 @Serializable
 data class DownloadDetailPage(
@@ -72,29 +75,30 @@ internal class DownloadDetailPageViewModel(
 
     val downloadInfo = MutableStateFlow<DownloadInfo?>(null)
     val downloadItems = MutableStateFlow(emptyList<DownloadItemInfo>())
-    val curDownload = MutableStateFlow<CurrentDownloadInfo?>(null)
+    val downloadStates: StateFlow<Map<Long, CurrentDownloadInfo>>
+        get() = downloadManager.downloadStates
+    private var suppressEmptyError = false
 
     fun loadDownloadDetail(
         dirPath: String,
     ) = viewModelScope.launch {
-        _loadDownloadDetail(dirPath)
-        if (downloadInfo.value == null) {
-            GlobalToaster.show("缓存文件错误")
-        }
-        launch {
-            downloadManager.downloadListVersion.collect {
-                _loadDownloadDetail(dirPath)
+        var shownEmptyError = false
+        combine(downloadManager.isReady, downloadManager.downloadListFlow) { ready, list ->
+            ready to list
+        }.collect { (ready, list) ->
+            if (!ready) return@collect
+            val entries = list.filter { it.pageDirPath == dirPath }
+            _loadDownloadDetail(entries)
+            if (entries.isEmpty() && !shownEmptyError && !suppressEmptyError) {
+                shownEmptyError = true
+                GlobalToaster.show("缓存文件错误")
             }
-        }
-        downloadManager.curDownload.collect {
-            curDownload.value = it
         }
     }
 
     private fun _loadDownloadDetail(
-        dirPath: String,
+        list: List<BiliDownloadEntryAndPathInfo>,
     ) {
-        val list = downloadManager.readDownloadDirectory(dirPath)
         if (list.isEmpty()) {
             downloadInfo.value = null
             downloadItems.value = emptyList()
@@ -175,24 +179,18 @@ internal class DownloadDetailPageViewModel(
         dirPath: String,
     ) {
         val info = downloadInfo.value ?: return
-        val currentTask = curDownload.value
-        if (currentTask != null && currentTask.id == item.cid && currentTask.parentId == info.id.toString()) {
-            downloadManager.cancelDownload(currentTask.taskId)
-        }
+        val wasLast = downloadItems.value.size <= 1
+        suppressEmptyError = true
         downloadManager.deleteDownload(info.dir_path, item.dir_path)
         GlobalToaster.show("已删除：${info.title} - ${item.title}")
-        _loadDownloadDetail(dirPath)
-        if (downloadInfo.value == null) {
+        if (wasLast) {
             pageNavigation.popBackStack()
         }
     }
 
     fun deleteAll() {
         val info = downloadInfo.value ?: return
-        val currentTask = curDownload.value
-        if (currentTask != null && currentTask.parentId == info.id.toString()) {
-            downloadManager.cancelDownload(currentTask.taskId)
-        }
+        suppressEmptyError = true
         downloadItems.value.forEach { item ->
             downloadManager.deleteDownload(info.dir_path, item.dir_path)
         }
@@ -214,7 +212,7 @@ internal fun DownloadDetailPageContent(
 
     val downloadInfo by viewModel.downloadInfo.collectAsState()
     val downloadItems by viewModel.downloadItems.collectAsState()
-    val curDownload by viewModel.curDownload.collectAsState()
+    val downloadStates by viewModel.downloadStates.collectAsState()
 
     var isReverseOrder by remember { mutableStateOf(false) }
     var pendingDeleteItem by remember { mutableStateOf<DownloadItemInfo?>(null) }
@@ -292,17 +290,18 @@ internal fun DownloadDetailPageContent(
             Spacer(modifier = Modifier.height(windowInsets.topDp.dp))
         }
         downloadInfo?.let { info ->
+            val activeDownload = downloadStates.values.firstOrNull {
+                it.parentId == info.id.toString() &&
+                    (it.status == CurrentDownloadInfo.STATUS_WAIT || it.status in 100 until 200)
+            }
             item(key = "detail_header") {
                 DownloadDetailHeader(
                     info = info,
-                    curDownload = curDownload,
+                    activeDownload = activeDownload,
                     onOpenOriginClick = { viewModel.openOriginPage(info) },
                     onStartOrPauseClick = {
-                        val activeTask = curDownload?.takeIf {
-                            it.parentId == info.id.toString() && it.status in 100 until 200
-                        }
-                        if (activeTask != null) {
-                            viewModel.pauseClick(activeTask.taskId)
+                        if (activeDownload != null) {
+                            viewModel.pauseClick(activeDownload.taskId)
                         } else {
                             viewModel.startNextPending()
                         }
@@ -354,7 +353,7 @@ internal fun DownloadDetailPageContent(
             key = { it.dir_path },
         ) { item ->
             DownloadDetailItem(
-                curDownload = curDownload,
+                curDownload = downloadStates[item.cid],
                 item = item,
                 onClick = {
                     viewModel.itemClick(item)
@@ -379,14 +378,15 @@ internal fun DownloadDetailPageContent(
 @Composable
 private fun DownloadDetailHeader(
     info: DownloadInfo,
-    curDownload: CurrentDownloadInfo?,
+    activeDownload: CurrentDownloadInfo?,
     onOpenOriginClick: () -> Unit,
     onStartOrPauseClick: () -> Unit,
     onDeleteAllClick: () -> Unit,
 ) {
     val isActiveDownloading = !info.is_completed &&
-        curDownload?.parentId == info.id.toString() &&
-        curDownload.status in 100 until 200
+        activeDownload != null &&
+        (activeDownload.status == CurrentDownloadInfo.STATUS_WAIT ||
+            activeDownload.status in 100 until 200)
     val sizeText = formatFileSize(info.total_bytes)
     val summaryText = listOf(
         "已完成 ${info.completedCount}/${info.items.size}",
@@ -453,7 +453,7 @@ private fun DownloadDetailHeader(
                     )
                     if (!info.is_completed) {
                         val progressValue = if (isActiveDownloading) {
-                            (curDownload?.rate ?: info.progress).coerceIn(0f, 1f)
+                            (activeDownload?.rate ?: info.progress).coerceIn(0f, 1f)
                         } else {
                             info.progress
                         }

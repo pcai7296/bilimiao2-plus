@@ -28,7 +28,7 @@ import cn.a10miaomiao.bilimiao.compose.pages.download.components.DownloadListIte
 import cn.a10miaomiao.bilimiao.compose.pages.video.VideoDetailPage
 import com.a10miaomiao.bilimiao.comm.mypage.myMenu
 import com.a10miaomiao.bilimiao.comm.toast.GlobalToaster
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.kodein.di.DI
@@ -61,28 +61,22 @@ internal class DownloadListPageViewModel(
     var openUrl: (String) -> Unit = {}
     var copyToClipboard: (String) -> Unit = {}
 
-    var downloadListVersion = 0
-    val downloadList = MutableStateFlow(emptyList<BiliDownloadEntryAndPathInfo>())
-    val curDownload = MutableStateFlow<CurrentDownloadInfo?>(null)
+    val downloadList: StateFlow<List<BiliDownloadEntryAndPathInfo>>
+        get() = downloadManager.downloadListFlow
+    val downloadStates: StateFlow<Map<Long, CurrentDownloadInfo>>
+        get() = downloadManager.downloadStates
+    val isReady: StateFlow<Boolean>
+        get() = downloadManager.isReady
     var downloadPath = ""
 
     init {
-        loadDownloadList()
-    }
-
-    private fun loadDownloadList() = viewModelScope.launch {
-        downloadPath = downloadManager.getDownloadPath()
-        downloadList.value = downloadManager.downloadList
-        launch {
-            downloadManager.downloadListVersion.collect {
-                if (it != downloadListVersion) {
-                    downloadListVersion = it
-                    downloadList.value = downloadManager.downloadList
+        downloadManager.refresh()
+        viewModelScope.launch {
+            downloadManager.isReady.collect { ready ->
+                if (ready) {
+                    downloadPath = downloadManager.getDownloadPath()
                 }
             }
-        }
-        launch {
-            downloadManager.curDownload.collect(curDownload::value::set)
         }
     }
 
@@ -161,15 +155,18 @@ internal class DownloadListPageViewModel(
     }
 
     fun deleteGroup(info: DownloadInfo) {
-        val currentTask = curDownload.value
-        if (currentTask != null && currentTask.parentId == info.id.toString()) {
-            downloadManager.cancelDownload(currentTask.taskId)
-        }
         info.items.forEach { item ->
             downloadManager.deleteDownload(info.dir_path, item.dir_path)
         }
         GlobalToaster.show("已删除：${info.title}")
-        downloadList.value = downloadManager.downloadList
+    }
+
+    fun pauseAll() {
+        downloadManager.pauseAll()
+    }
+
+    fun resumeAll() {
+        downloadManager.resumeAll()
     }
 
     fun openBiliDownOutGithubWebsite() {
@@ -203,7 +200,8 @@ internal fun DownloadListPageContent(
 
     var status by remember { mutableStateOf(0) }
     val downloadList by viewModel.downloadList.collectAsState()
-    val curDownload by viewModel.curDownload.collectAsState()
+    val downloadStates by viewModel.downloadStates.collectAsState()
+    val isReady by viewModel.isReady.collectAsState()
     val groupedList = remember(downloadList) {
         viewModel.groupDownloadList(downloadList)
     }
@@ -214,6 +212,12 @@ internal fun DownloadListPageContent(
     val completedCount = remember(groupedList) { groupedList.count { it.is_completed } }
     val totalSizeText = remember(groupedList) {
         formatFileSize(groupedList.sumOf { it.total_bytes })
+    }
+    val hasUnfinished = remember(groupedList) { groupedList.any { !it.is_completed } }
+    val activeTaskCount = remember(downloadStates) {
+        downloadStates.values.count {
+            it.status == CurrentDownloadInfo.STATUS_WAIT || it.status in 100 until 200
+        }
     }
 
     var showHelpDialog by remember { mutableStateOf(false) }
@@ -341,33 +345,76 @@ internal fun DownloadListPageContent(
                 }
             }
         }
-        if (list.isEmpty()) {
-            item(key = "empty_state") {
-                Box(
+        if (hasUnfinished || activeTaskCount > 0) {
+            item(key = "download_actions") {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 80.dp, horizontal = 24.dp),
-                    contentAlignment = Alignment.Center,
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    TextButton(
+                        onClick = viewModel::pauseAll,
+                        enabled = activeTaskCount > 0,
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                        )
+                        Text("暂停全部")
+                    }
+                    TextButton(
+                        onClick = viewModel::resumeAll,
+                        enabled = hasUnfinished,
+                    ) {
+                        Text("继续全部")
+                    }
+                    if (activeTaskCount > 0) {
+                        Spacer(modifier = Modifier.weight(1f))
                         Text(
-                            text = when (status) {
-                                1 -> "没有正在下载的任务"
-                                2 -> "没有已完成的缓存"
-                                else -> "暂无下载任务"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.outline,
+                            text = "$activeTaskCount 个任务下载中",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
                         )
+                    }
+                }
+            }
+        }
+        if (list.isEmpty()) {
+            item(key = "empty_state") {
+                if (!isReady) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 80.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 80.dp, horizontal = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(48.dp),
+                                tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                            )
+                            Text(
+                                text = when (status) {
+                                    1 -> "没有正在下载的任务"
+                                    2 -> "没有已完成的缓存"
+                                    else -> "暂无下载任务"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                        }
                     }
                 }
             }
@@ -376,8 +423,12 @@ internal fun DownloadListPageContent(
                 items = list,
                 key = { "${it.type.name}_${it.id}_${it.dir_path}" },
             ) { item ->
+                val groupState = downloadStates.values
+                    .filter { it.parentId == item.id.toString() && it.status != CurrentDownloadInfo.STATUS_COMPLETED }
+                    .sortedByDescending { it.status in 100 until 200 }
+                    .firstOrNull()
                 DownloadListItem(
-                    curDownload = curDownload,
+                    curDownload = groupState,
                     item = item,
                     onClick = {
                         viewModel.toDetailPage(item)

@@ -107,6 +107,10 @@ private class SettingPageViewModel(
         pageNavigation.navigate(VideoSettingPage())
     }
 
+    fun toDownloadSettingPage() {
+        pageNavigation.navigate(DownloadSettingPage())
+    }
+
     fun toDanmakuSettingPage() {
         pageNavigation.navigate(DanmakuSettingPage())
     }
@@ -228,6 +232,16 @@ private fun SettingPageContent(
                     Text("咖啡拿铁,咖啡摩卡,卡布奇诺!")
                 },
                 onClick = viewModel::toVideoSettingPage
+            )
+            preference(
+                key = "download",
+                title = {
+                    Text("下载设置")
+                },
+                summary = {
+                    Text("并发任务、分片连接、重试与限速")
+                },
+                onClick = viewModel::toDownloadSettingPage,
             )
             preference(
                 key = "danmaku",

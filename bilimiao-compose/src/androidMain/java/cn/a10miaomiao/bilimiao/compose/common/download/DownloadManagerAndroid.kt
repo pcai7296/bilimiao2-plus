@@ -7,66 +7,166 @@ import cn.a10miaomiao.bilimiao.compose.common.download.entry.CurrentDownloadInfo
 import cn.a10miaomiao.bilimiao.download.DownloadService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
-class DownloadManagerAndroid(
-    private val context: Context,
+class DownloadManagerAndroid private constructor(
+    context: Context,
 ) : DownloadManager {
 
+    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val _downloadListVersion = MutableStateFlow(0)
-    private val _curDownload = MutableStateFlow<CurrentDownloadInfo?>(null)
+    private val opMutex = Mutex()
 
-    private val service: DownloadService?
-        get() = DownloadService.instance
+    private val _downloadListFlow = MutableStateFlow(emptyList<BiliDownloadEntryAndPathInfo>())
+    private val _downloadStates = MutableStateFlow<Map<Long, CurrentDownloadInfo>>(emptyMap())
+    private val _isReady = MutableStateFlow(false)
 
     init {
         // 确保服务已启动
-        DownloadService.startService(context)
-        // 桥接状态流
+        DownloadService.startService(appContext)
+        // 服务可能被系统回收后重建，这里持续跟踪当前实例并重新绑定状态流
         scope.launch {
-            while (true) {
-                val svc = service
-                if (svc != null) {
-                    launch { svc.downloadListVersion.collect { _downloadListVersion.value = it } }
-                    launch { svc.curDownload.collect { raw -> _curDownload.value = raw?.toCommon() } }
-                    break
+            var bound: DownloadService? = null
+            var bridgeJobs: List<Job> = emptyList()
+            while (isActive) {
+                val svc = DownloadService.instance
+                if (svc !== bound) {
+                    bridgeJobs.forEach { it.cancel() }
+                    bound = svc
+                    if (svc == null) {
+                        _isReady.value = false
+                    } else {
+                        bridgeJobs = listOf(
+                            launch {
+                                svc.isReady.collect { ready ->
+                                    if (ready) {
+                                        _downloadListFlow.value =
+                                            svc.downloadListFlow.value.map { it.toCommon() }
+                                        _downloadStates.value =
+                                            svc.downloadStates.value.mapValues { it.value.toCommon() }
+                                    }
+                                    _isReady.value = ready
+                                }
+                            },
+                            launch {
+                                svc.downloadListFlow.collect { list ->
+                                    if (svc.isReady.value) {
+                                        _downloadListFlow.value = list.map { it.toCommon() }
+                                    }
+                                }
+                            },
+                            launch {
+                                svc.downloadStates.collect { states ->
+                                    if (svc.isReady.value) {
+                                        _downloadStates.value =
+                                            states.mapValues { it.value.toCommon() }
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
-                kotlinx.coroutines.delay(100)
+                delay(300)
             }
         }
     }
 
-    override val downloadListVersion: StateFlow<Int> get() = _downloadListVersion
-    override val curDownload: StateFlow<CurrentDownloadInfo?> get() = _curDownload
-
     override val downloadList: List<BiliDownloadEntryAndPathInfo>
-        get() = service?.downloadList?.map { it.toCommon() } ?: emptyList()
+        get() = _downloadListFlow.value
 
-    override fun getDownloadPath(): String = service?.getDownloadPath() ?: ""
+    override val downloadListFlow: StateFlow<List<BiliDownloadEntryAndPathInfo>>
+        get() = _downloadListFlow
 
-    override fun readDownloadDirectory(dirPath: String): List<BiliDownloadEntryAndPathInfo> {
-        return service?.readDownloadDirectory(File(dirPath))?.map { it.toCommon() } ?: emptyList()
+    override val downloadStates: StateFlow<Map<Long, CurrentDownloadInfo>>
+        get() = _downloadStates
+
+    override val isReady: StateFlow<Boolean>
+        get() = _isReady
+
+    override fun getDownloadPath(): String = DownloadService.instance?.getDownloadPath() ?: ""
+
+    override fun refresh() {
+        scope.launch {
+            if (DownloadService.instance == null) {
+                DownloadService.startService(appContext)
+            }
+        }
     }
 
     override fun createDownload(biliEntry: BiliDownloadEntryInfo) {
-        service?.createDownload(biliEntry.toOriginal())
+        runWithService { it.createDownload(biliEntry.toOriginal()) }
     }
 
     override fun startDownload(entryDirPath: String) {
-        service?.startDownload(entryDirPath)
+        runWithService { it.startDownload(entryDirPath) }
     }
 
     override fun cancelDownload(taskId: Long) {
-        service?.cancelDownload(taskId)
+        runWithService { it.cancelDownload(taskId) }
+    }
+
+    override fun pauseAll() {
+        runWithService { it.pauseAll() }
+    }
+
+    override fun resumeAll() {
+        runWithService { it.resumeAll() }
     }
 
     override fun deleteDownload(pageDirPath: String, entryDirPath: String) {
-        service?.deleteDownload(pageDirPath, entryDirPath)
+        runWithService { it.deleteDownload(pageDirPath, entryDirPath) }
+    }
+
+    private fun runWithService(action: (DownloadService) -> Unit) {
+        scope.launch {
+            opMutex.withLock {
+                val svc = awaitService() ?: return@withLock
+                action(svc)
+            }
+        }
+    }
+
+    private suspend fun awaitService(): DownloadService? {
+        val svc = DownloadService.instance ?: run {
+            DownloadService.startService(appContext)
+            withTimeoutOrNull(10_000) {
+                while (isActive) {
+                    DownloadService.instance?.let { return@withTimeoutOrNull it }
+                    delay(50)
+                }
+                null
+            }
+        } ?: return null
+        withTimeoutOrNull(5_000) {
+            svc.isReady.first { it }
+        }
+        return svc
+    }
+
+    companion object {
+        @Volatile
+        private var shared: DownloadManagerAndroid? = null
+
+        /**
+         * 进程内共用同一个下载管理器。
+         *
+         * 下载状态需要跨 Activity 重建保持，同时避免每次重建都新起一条服务绑定/轮询协程。
+         */
+        fun get(context: Context): DownloadManagerAndroid {
+            return shared ?: synchronized(this) {
+                shared ?: DownloadManagerAndroid(context.applicationContext).also { shared = it }
+            }
+        }
     }
 }
 

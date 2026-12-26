@@ -42,7 +42,10 @@ fun DownloadDetailItem(
     var expandedMoreMenu by remember { mutableStateOf(false) }
 
     val isCurrent = !item.is_completed && item.cid == curDownload?.id
-    val isDownloading = isCurrent && (curDownload?.status ?: 0) in 100 until 200
+    val isDownloading = isCurrent && (
+        curDownload?.status == CurrentDownloadInfo.STATUS_WAIT ||
+            (curDownload?.status ?: 0) in 100 until 200
+        )
     val isFailed = isCurrent && (curDownload?.status ?: 0) < 0
     val isPreparing = isCurrent && (
         curDownload?.status == CurrentDownloadInfo.STATUS_GET_DANMAKU ||

@@ -7,13 +7,16 @@ import kotlinx.coroutines.flow.StateFlow
 
 interface DownloadManager {
     val downloadList: List<BiliDownloadEntryAndPathInfo>
-    val downloadListVersion: StateFlow<Int>
-    val curDownload: StateFlow<CurrentDownloadInfo?>
+    val downloadListFlow: StateFlow<List<BiliDownloadEntryAndPathInfo>>
+    val downloadStates: StateFlow<Map<Long, CurrentDownloadInfo>>
+    val isReady: StateFlow<Boolean>
 
     fun getDownloadPath(): String
-    fun readDownloadDirectory(dirPath: String): List<BiliDownloadEntryAndPathInfo>
+    fun refresh()
     fun createDownload(biliEntry: BiliDownloadEntryInfo)
     fun startDownload(entryDirPath: String)
     fun cancelDownload(taskId: Long)
+    fun pauseAll()
+    fun resumeAll()
     fun deleteDownload(pageDirPath: String, entryDirPath: String)
 }

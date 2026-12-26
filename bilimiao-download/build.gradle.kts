@@ -38,6 +38,12 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.core)
             }
         }
+        val desktopTest by getting {
+            dependencies {
+                implementation(libs.junit)
+                implementation(libs.okhttp.mockwebserver)
+            }
+        }
         val androidInstrumentedTest by getting {
             dependencies {
                 implementation(libs.androidx.junit)
@@ -77,4 +83,3 @@ android {
         srcDir("src/androidMain/java")
     }
 }
-

@@ -10,44 +10,62 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import java.io.File
+
 /**
  * 桌面端下载管理实现：桥接到 [DownloadServiceDesktop]。
- *
- * 类型转换复用 [DownloadManagerAndroid] 中的同名扩展函数模式，由于桌面端与
- * bilimiao-download 的 commonMain 类型在 JVM 上结构一致，这里直接通过映射函数
- * 在两套类型间转换。
  */
 class DownloadManagerDesktop : DownloadManager {
 
     private val service: DownloadServiceDesktop get() = DownloadServiceDesktop.instance
 
-    private val _downloadListVersion = MutableStateFlow(0)
-    private val _curDownload = MutableStateFlow<CurrentDownloadInfo?>(null)
+    private val _downloadListFlow = MutableStateFlow(emptyList<BiliDownloadEntryAndPathInfo>())
+    private val _downloadStates = MutableStateFlow<Map<Long, CurrentDownloadInfo>>(emptyMap())
+    private val _isReady = MutableStateFlow(false)
 
     init {
-        // 触发单例初始化，确保 BaseDownloadService.initialize 已执行
         val svc = DownloadServiceDesktop.instance
-        // 桥接状态流到 UI 可观察的 StateFlow
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {
-            svc.downloadListVersion.collect { _downloadListVersion.value = it }
+            svc.isReady.collect { ready ->
+                if (ready) {
+                    _downloadListFlow.value = svc.downloadListFlow.value.map { it.toCommon() }
+                    _downloadStates.value = svc.downloadStates.value.mapValues { it.value.toCommon() }
+                }
+                _isReady.value = ready
+            }
         }
         scope.launch {
-            svc.curDownload.collect { raw -> _curDownload.value = raw?.toCommon() }
+            svc.downloadListFlow.collect { list ->
+                if (svc.isReady.value) {
+                    _downloadListFlow.value = list.map { it.toCommon() }
+                }
+            }
+        }
+        scope.launch {
+            svc.downloadStates.collect { states ->
+                if (svc.isReady.value) {
+                    _downloadStates.value = states.mapValues { it.value.toCommon() }
+                }
+            }
         }
     }
 
-    override val downloadListVersion: StateFlow<Int> get() = _downloadListVersion
-    override val curDownload: StateFlow<CurrentDownloadInfo?> get() = _curDownload
-
     override val downloadList: List<BiliDownloadEntryAndPathInfo>
-        get() = service.downloadList.map { it.toCommon() }
+        get() = _downloadListFlow.value
+
+    override val downloadListFlow: StateFlow<List<BiliDownloadEntryAndPathInfo>>
+        get() = _downloadListFlow
+
+    override val downloadStates: StateFlow<Map<Long, CurrentDownloadInfo>>
+        get() = _downloadStates
+
+    override val isReady: StateFlow<Boolean>
+        get() = _isReady
 
     override fun getDownloadPath(): String = service.getDownloadPath()
 
-    override fun readDownloadDirectory(dirPath: String): List<BiliDownloadEntryAndPathInfo> {
-        return service.readDownloadDirectory(File(dirPath)).map { it.toCommon() }
+    override fun refresh() {
+        // 桌面端服务常驻当前进程，无需刷新
     }
 
     override fun createDownload(biliEntry: BiliDownloadEntryInfo) {
@@ -60,6 +78,14 @@ class DownloadManagerDesktop : DownloadManager {
 
     override fun cancelDownload(taskId: Long) {
         service.cancelDownload(taskId)
+    }
+
+    override fun pauseAll() {
+        service.pauseAll()
+    }
+
+    override fun resumeAll() {
+        service.resumeAll()
     }
 
     override fun deleteDownload(pageDirPath: String, entryDirPath: String) {

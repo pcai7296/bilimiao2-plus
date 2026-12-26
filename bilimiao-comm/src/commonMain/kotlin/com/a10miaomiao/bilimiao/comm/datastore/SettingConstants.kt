@@ -131,4 +131,27 @@ object SettingConstants {
     // CC 字幕距底部距离取值范围（占画面高度的比例，百分比模式）：0% ~ 25%
     const val PLAYER_SUBTITLE_BOTTOM_MARGIN_PERCENT_MIN = 0f
     const val PLAYER_SUBTITLE_BOTTOM_MARGIN_PERCENT_MAX = 0.25f
+
+    // === 下载设置 ===
+    // 同时下载的任务数
+    const val DOWNLOAD_MAX_CONCURRENT_TASKS_DEFAULT = 2
+    const val DOWNLOAD_MAX_CONCURRENT_TASKS_MIN = 1
+    const val DOWNLOAD_MAX_CONCURRENT_TASKS_MAX = 4
+    // 每个文件的最大连接数（并行分片数上限）
+    const val DOWNLOAD_CONNECTIONS_DEFAULT = 4
+    const val DOWNLOAD_CONNECTIONS_MIN = 1
+    const val DOWNLOAD_CONNECTIONS_MAX = 16
+    // 每个连接分到的分片数
+    const val DOWNLOAD_CHUNKS_PER_CONNECTION_DEFAULT = 4
+    const val DOWNLOAD_CHUNKS_PER_CONNECTION_MIN = 1
+    const val DOWNLOAD_CHUNKS_PER_CONNECTION_MAX = 8
+    // 失败后的额外重试次数
+    const val DOWNLOAD_MAX_RETRY_DEFAULT = 3
+    const val DOWNLOAD_MAX_RETRY_MIN = 0
+    const val DOWNLOAD_MAX_RETRY_MAX = 10
+    // 限速（KB/s），0 表示不限速
+    const val DOWNLOAD_SPEED_LIMIT_DEFAULT = 0
+    const val DOWNLOAD_SPEED_LIMIT_MAX = 16384
+    // 单个分片的最小字节数，避免小文件被切出大量微小分片
+    const val DOWNLOAD_MIN_CHUNK_BYTES = 8L * 1024 * 1024
 }

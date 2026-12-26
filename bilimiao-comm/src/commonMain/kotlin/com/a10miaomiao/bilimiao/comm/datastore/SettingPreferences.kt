@@ -127,6 +127,20 @@ object SettingPreferences {
     val PlayerFloatingOffsetYPx = floatPreferencesKey("player_floating_offset_y_px")
 
     /**
+     * Download
+     */
+    // 同时下载的任务数
+    val DownloadMaxConcurrentTasks = intPreferencesKey("download_max_concurrent_tasks")
+    // 每个文件的最大连接数（并行分片数上限）
+    val DownloadConnectionsPerTask = intPreferencesKey("download_connections_per_task")
+    // 每个连接分到的分片数，总片数 = 连接数 * 每连接分片数
+    val DownloadChunksPerConnection = intPreferencesKey("download_chunks_per_connection")
+    // 失败后的额外重试次数
+    val DownloadMaxRetry = intPreferencesKey("download_max_retry")
+    // 限速（KB/s），0 表示不限速
+    val DownloadSpeedLimitKbps = intPreferencesKey("download_speed_limit_kbps")
+
+    /**
      * Danmaku
      */
     val DanmakuEnable = booleanPreferencesKey("danmaku_enable")

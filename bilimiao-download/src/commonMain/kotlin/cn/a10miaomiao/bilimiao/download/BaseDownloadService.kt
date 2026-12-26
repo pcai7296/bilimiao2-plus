@@ -4,15 +4,30 @@ import cn.a10miaomiao.bilimiao.download.entry.BiliDownloadEntryAndPathInfo
 import cn.a10miaomiao.bilimiao.download.entry.BiliDownloadEntryInfo
 import cn.a10miaomiao.bilimiao.download.entry.BiliDownloadMediaFileInfo
 import cn.a10miaomiao.bilimiao.download.entry.CurrentDownloadInfo
+import com.a10miaomiao.bilimiao.comm.datastore.DownloadSettings
+import com.a10miaomiao.bilimiao.comm.datastore.appDataStore
 import com.a10miaomiao.bilimiao.comm.miao.MiaoJson
 import com.a10miaomiao.bilimiao.comm.network.MiaoHttp
 import com.a10miaomiao.bilimiao.comm.network.MiaoHttp.Companion.bytes
 import com.a10miaomiao.bilimiao.comm.utils.CompressionTools
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 
 /**
  * 下载服务基类（平台无关）。
@@ -20,11 +35,11 @@ import java.io.File
  * - Android：由 [DownloadService] 继承，挂载到 Service 生命周期并附加系统通知。
  * - 桌面端：由 [DownloadServiceDesktop] 继承，使用普通协程作用域与桌面通知器。
  *
- * 平台差异通过 [notifier] 与 [downloadPathProvider] 注入。
+ * 支持并发队列、任务级暂停/恢复、全局暂停/恢复、限速以及分片断点续传。
  */
 abstract class BaseDownloadService(
     val scope: CoroutineScope,
-) : DownloadManager.Callback {
+) {
 
     /** 平台提供的下载状态通知器（系统通知/桌面通知）。 */
     protected abstract val notifier: DownloadNotifier
@@ -32,66 +47,108 @@ abstract class BaseDownloadService(
     /** 平台提供的下载根目录。 */
     protected abstract val downloadPathProvider: DownloadPathProvider
 
-    private var downloadManager: DownloadManager? = null
-    private var audioDownloadManager: DownloadManager? = null
-    private var currentTaskId = 1L
+    private val lock = Any()
+    private val controlMutex = Mutex()
+
+    @Volatile
+    private var settings = DownloadSettings()
+    private val rateLimiter = DownloadRateLimiter()
     private var idCounter = 1L
 
-    private var audioDownloadManagerCallback = object : DownloadManager.Callback {
-        override fun onTaskRunning(info: CurrentDownloadInfo) {
-        }
+    private val _downloadList = mutableListOf<BiliDownloadEntryAndPathInfo>()
+    private val activeTasks = mutableMapOf<String, ActiveTask>()
+    private val queuedTasks = ArrayDeque<QueuedTask>()
+    private val pausedStates = mutableMapOf<Long, CurrentDownloadInfo>()
 
-        override fun onTaskComplete(info: CurrentDownloadInfo) {
-            if (downloadManager?.downloadInfo?.status == CurrentDownloadInfo.STATUS_COMPLETED) {
-                notifier.showCompletedStatusNotify(info)
-                completeDownload()
-            }
-        }
+    private val playUrlCache = mutableMapOf<String, BiliDownloadMediaFileInfo>()
+    private val playUrlPrefetching = mutableSetOf<String>()
 
-        override fun onTaskError(info: CurrentDownloadInfo, error: Throwable) {
-            // 主视频流已完成时不重置状态
-        }
+    val downloadListFlow = MutableStateFlow<List<BiliDownloadEntryAndPathInfo>>(emptyList())
+    val downloadListVersion = MutableStateFlow(0)
+    val downloadStates = MutableStateFlow<Map<Long, CurrentDownloadInfo>>(emptyMap())
+    val isReady = MutableStateFlow(false)
+
+    /** 兼容旧调用方：最近一次有更新的活动任务。 */
+    val curDownload = MutableStateFlow<CurrentDownloadInfo?>(null)
+
+    /** 列表快照（线程安全）。 */
+    val downloadList: List<BiliDownloadEntryAndPathInfo>
+        get() = synchronized(lock) { _downloadList.toList() }
+
+    private class QueuedTask(
+        val pathInfo: BiliDownloadEntryAndPathInfo,
+        val taskId: Long,
+        val state: CurrentDownloadInfo,
+    )
+
+    private class ActiveTask(
+        val pathInfo: BiliDownloadEntryAndPathInfo,
+        val taskId: Long,
+        val state: CurrentDownloadInfo,
+    ) {
+        var job: Job? = null
+        var videoManager: DownloadManager? = null
+        var audioManager: DownloadManager? = null
+
+        @Volatile
+        var cancelledByUser = false
+
+        @Volatile
+        var deleted = false
+
+        @Volatile
+        var videoDone = false
+
+        @Volatile
+        var audioDone = true
+
+        @Volatile
+        var videoSize = 0L
+
+        @Volatile
+        var audioSize = 0L
+
+        @Volatile
+        var videoProgress = 0L
+
+        @Volatile
+        var audioProgress = 0L
+
+        /** 番剧/视频的总时长（毫秒），用于完成后写入 entry.json。 */
+        var totalTimeMillis: Long = 0L
     }
 
-    var downloadList = mutableListOf<BiliDownloadEntryAndPathInfo>()
-    var downloadListVersion = MutableStateFlow(0)
-    var waitDownloadQueue = mutableListOf<BiliDownloadEntryAndPathInfo>()
-    val curDownload = MutableStateFlow<CurrentDownloadInfo?>(null)
-    private val curBiliDownloadEntryAndPathInfo: BiliDownloadEntryAndPathInfo?
-        get() = curDownload.value?.let { cur ->
-            downloadList.find { it.entry.key == cur.id }
-        }
-    private var curMediaFile: File? = null
-    private var curMediaFileInfo: BiliDownloadMediaFileInfo? = null
-
-    /** 预取到的播放地址，key 为 entryDirPath。 */
-    private val playUrlCache = MutableStateFlow<Map<String, BiliDownloadMediaFileInfo>>(emptyMap())
-
-    /** 正在预取的分P（entryDirPath），避免同一个分P重复请求。 */
-    private val playUrlPrefetching = MutableStateFlow<Set<String>>(emptySet())
+    private class TaskFailureException(
+        val failStatus: Int,
+        cause: Throwable?,
+    ) : Exception(cause?.message, cause)
 
     /**
      * 服务初始化入口，由子类在其生命周期/启动时调用一次。
      */
     fun initialize() {
         scope.launch {
-            readDownloadList()
-        }
-        scope.launch {
-            curDownload.collect { info ->
-                if (info == null) {
-                    notifier.cancel()
-                } else {
-                    notifier.notifyData(info)
+            appDataStore.data
+                .map { DownloadSettings.fromPreferences(it) }
+                .distinctUntilChanged()
+                .collect { newSettings ->
+                    val old = settings
+                    settings = newSettings
+                    rateLimiter.bytesPerSecond = newSettings.speedLimitBytesPerSecond
+                    if (newSettings.maxConcurrentTasks > old.maxConcurrentTasks) {
+                        dispatch()
+                    }
                 }
-            }
+        }
+        scope.launch(Dispatchers.IO) {
+            readDownloadList()
         }
     }
 
     fun readDownloadList() {
         val downloadDir = File(getDownloadPath())
         if (!downloadDir.exists()) {
-            downloadDir.mkdir()
+            downloadDir.mkdirs()
         }
         val list = mutableListOf<BiliDownloadEntryAndPathInfo>()
         downloadDir.listFiles()
@@ -107,14 +164,19 @@ abstract class BaseDownloadService(
                 "av_${entry.entry.avid ?: entry.pageDirPath}"
             }
         }
-        downloadList = grouped.values
+        val sorted = grouped.values
             .sortedByDescending { entries ->
                 entries.maxOfOrNull { maxOf(it.entry.time_update_stamp, it.entry.time_create_stamp) } ?: 0L
             }
             .flatMap { entries -> entries.sortedWith(downloadEntryComparator) }
             .toMutableList()
-        // 通知 UI 列表已更新
-        downloadListVersion.value++
+        synchronized(lock) {
+            _downloadList.clear()
+            _downloadList.addAll(sorted)
+            publishListLocked()
+            publishStatesLocked()
+            isReady.value = true
+        }
     }
 
     fun readDownloadDirectory(dir: File): List<BiliDownloadEntryAndPathInfo> {
@@ -140,419 +202,732 @@ abstract class BaseDownloadService(
             ?: emptyList()
     }
 
-    /**
-     * 是否处于等待下载队列中
-     */
     fun isInWaitDownloadQueue(dirPath: String): Boolean {
-        return waitDownloadQueue.indexOfFirst { it.entryDirPath == dirPath } > 0
+        synchronized(lock) {
+            return queuedTasks.any { it.pathInfo.entryDirPath == dirPath }
+        }
     }
 
     /**
-     * 创建任务
+     * 创建任务。
      */
-    fun createDownload(
-        biliEntry: BiliDownloadEntryInfo
-    ) {
+    fun createDownload(biliEntry: BiliDownloadEntryInfo) {
         val entryDir = getDownloadFileDir(biliEntry)
-        // 保存视频信息
         val entryJsonFile = File(entryDir, "entry.json")
-        val entryJsonStr = MiaoJson.toJson(biliEntry)
-        entryJsonFile.writeText(entryJsonStr)
+        writeTextAtomic(entryJsonFile, MiaoJson.toJson(biliEntry))
         val biliDownInfo = BiliDownloadEntryAndPathInfo(
             entry = biliEntry,
-            pageDirPath = entryDir.parent,
+            pageDirPath = entryDir.parentFile?.absolutePath ?: entryDir.absolutePath,
             entryDirPath = entryDir.absolutePath,
         )
-        val index = downloadList.indexOfFirst {
-            if (biliEntry.avid != null) {
-                biliEntry.avid == it.entry.avid
-            } else {
-                biliEntry.season_id == it.entry.season_id
+        synchronized(lock) {
+            val existingIndex = _downloadList.indexOfFirst { it.entryDirPath == biliDownInfo.entryDirPath }
+            if (existingIndex >= 0) {
+                _downloadList.removeAt(existingIndex)
             }
+            val index = _downloadList.indexOfFirst {
+                if (biliEntry.avid != null) {
+                    biliEntry.avid == it.entry.avid
+                } else {
+                    biliEntry.season_id == it.entry.season_id
+                }
+            }
+            if (index >= 0) {
+                _downloadList.add(index, biliDownInfo)
+            } else {
+                _downloadList.add(biliDownInfo)
+            }
+            pausedStates.remove(biliEntry.key)
+            publishListLocked()
+            publishStatesLocked()
         }
-        downloadList.add(index + 1, biliDownInfo)
-        downloadListVersion.value++
-        if (curDownload.value == null) {
-            startDownload(biliDownInfo)
-        } else {
-            waitDownloadQueue.add(biliDownInfo)
-            // 排队期间先把播放地址解析好，轮到它时就不用再等一次网络请求
-            prefetchPlayUrl(biliDownInfo)
-        }
+        enqueue(biliDownInfo)
     }
 
     fun startDownload(entryDirPath: String) {
-        val biliDownInfo = downloadList.find {
-            it.entryDirPath == entryDirPath
+        val biliDownInfo = synchronized(lock) {
+            _downloadList.find { it.entryDirPath == entryDirPath }
+        } ?: return
+        if (biliDownInfo.entry.is_completed) {
+            return
         }
-        if (biliDownInfo != null) {
-            startDownload(biliDownInfo)
+        enqueue(biliDownInfo)
+    }
+
+    private fun enqueue(pathInfo: BiliDownloadEntryAndPathInfo) {
+        var added = false
+        synchronized(lock) {
+            if (pathInfo.entry.is_completed) { return }
+            if (activeTasks.containsKey(pathInfo.entryDirPath)) { return }
+            if (queuedTasks.any { it.pathInfo.entryDirPath == pathInfo.entryDirPath }) { return }
+            val taskId = idCounter++
+            val state = makeState(pathInfo, taskId)
+            pausedStates.remove(pathInfo.entry.key)
+            queuedTasks.add(QueuedTask(pathInfo, taskId, state))
+            publishStatesLocked()
+            added = true
+        }
+        if (added) {
+            prefetchPlayUrl(pathInfo)
+            dispatch()
         }
     }
 
-    /**
-     * 开始任务
-     */
-    fun startDownload(biliDownInfo: BiliDownloadEntryAndPathInfo) = scope.launch {
-        // 取消当前任务并等待旧写入协程彻底退出，避免新旧任务并发写入同一 m4s 文件
-        val oldVideoManager = downloadManager
-        val oldAudioManager = audioDownloadManager
-        downloadManager = null
-        audioDownloadManager = null
-        oldVideoManager?.cancelAndJoin()
-        oldAudioManager?.cancelAndJoin()
-        // 开始任务/继续任务
-        val entryDir = File(biliDownInfo.entryDirPath)
-        val danmakuXMLFile = File(entryDir, "danmaku.xml")
-        val entry = biliDownInfo.entry
-        val parentId = entry.season_id ?: entry.avid?.toString() ?: ""
-        val id = entry.page_data?.cid ?: entry.source?.cid ?: 0L
-        currentTaskId = idCounter++
-        val currentDownloadInfo = CurrentDownloadInfo(
-            taskId = currentTaskId,
-            parentDirPath = entryDir.parent,
-            parentId = parentId,
-            id = id,
-            name = entry.name,
+    private fun makeState(pathInfo: BiliDownloadEntryAndPathInfo, taskId: Long): CurrentDownloadInfo {
+        val biliEntry = pathInfo.entry
+        return CurrentDownloadInfo(
+            taskId = taskId,
+            parentDirPath = pathInfo.pageDirPath,
+            parentId = biliEntry.season_id ?: biliEntry.avid?.toString() ?: "",
+            id = biliEntry.key,
+            name = biliEntry.name,
             url = "",
-            header = mapOf(),
-            size = entry.total_bytes,
-            progress = entry.downloaded_bytes,
-            length = entry.total_time_milli,
+            length = biliEntry.total_time_milli,
+            size = biliEntry.total_bytes,
+            progress = biliEntry.downloaded_bytes,
+            status = CurrentDownloadInfo.STATUS_WAIT,
         )
-        if (!danmakuXMLFile.exists()) {
+    }
+
+    private fun dispatch() {
+        val toStart = mutableListOf<ActiveTask>()
+        synchronized(lock) {
+            val limit = settings.maxConcurrentTasks.coerceAtLeast(1)
+            while (activeTasks.size < limit && queuedTasks.isNotEmpty()) {
+                val queued = queuedTasks.removeFirst()
+                if (queued.pathInfo.entry.is_completed) { continue }
+                if (activeTasks.containsKey(queued.pathInfo.entryDirPath)) { continue }
+                val task = ActiveTask(queued.pathInfo, queued.taskId, queued.state)
+                activeTasks[queued.pathInfo.entryDirPath] = task
+                toStart.add(task)
+            }
+            if (toStart.isNotEmpty()) {
+                publishStatesLocked()
+            }
+        }
+        if (toStart.isNotEmpty()) {
+            updateNotification()
+            toStart.forEach(::launchTask)
+        }
+    }
+
+    private fun launchTask(task: ActiveTask) {
+        task.job = scope.launch {
+            var finalStatus: Int? = null
+            var failure: Throwable? = null
             try {
-                // 获取弹幕并下载
-                curDownload.value = currentDownloadInfo.copy(
-                    status = CurrentDownloadInfo.STATUS_GET_DANMAKU,
-                )
+                executeTask(task)
+                finalStatus = CurrentDownloadInfo.STATUS_COMPLETED
+            } catch (e: TaskFailureException) {
+                finalStatus = e.failStatus
+                failure = e.cause ?: e
+            } catch (e: DownloadPausedException) {
+                finalStatus = CurrentDownloadInfo.STATUS_PAUSE
+                failure = e
+            } catch (e: CancellationException) {
+                finalStatus = CurrentDownloadInfo.STATUS_PAUSE
+            } catch (e: Throwable) {
+                finalStatus = CurrentDownloadInfo.STATUS_FAIL_DOWNLOAD
+                failure = e
+            } finally {
+                withContext(NonCancellable) {
+                    finalizeTask(task, finalStatus, failure)
+                }
+            }
+        }
+    }
+
+    private suspend fun executeTask(task: ActiveTask) {
+        val entry = task.pathInfo.entry
+        val entryDir = File(task.pathInfo.entryDirPath)
+        val videoDirName = entry.type_tag ?: entry.video_quality.toString()
+        val videoDir = File(entryDir, videoDirName)
+        entryDir.mkdirs()
+        videoDir.mkdirs()
+
+        // 弹幕失败不再阻塞视频下载
+        val danmakuXMLFile = File(entryDir, "danmaku.xml")
+        if (!danmakuXMLFile.exists()) {
+            updateTaskStatus(task, CurrentDownloadInfo.STATUS_GET_DANMAKU)
+            try {
                 val res = MiaoHttp.request {
-                    url = BiliPalyUrlHelper.danmakuXMLUrl(biliDownInfo.entry)
+                    url = BiliPalyUrlHelper.danmakuXMLUrl(entry)
                 }.awaitCall()
                 val xmlBytes = CompressionTools.decompressXML(res.bytes())
-                danmakuXMLFile.writeBytes(xmlBytes)
+                writeBytesAtomic(danmakuXMLFile, xmlBytes)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                curDownload.value = currentDownloadInfo.copy(
-                    status = CurrentDownloadInfo.STATUS_FAIL_DANMAKU,
-                )
+                // 弹幕是附加内容，获取失败只记录日志，继续下载视频
                 e.printStackTrace()
-                return@launch
             }
         }
-        downloadVideo(currentDownloadInfo, biliDownInfo)
+
+        updateTaskStatus(task, CurrentDownloadInfo.STATUS_GET_PLAYURL)
+        val mediaFileInfo = try {
+            takePrefetchedPlayUrl(task.pathInfo.entryDirPath)
+                ?: retryWithBackoff(
+                    maxRetry = settings.maxRetry,
+                ) {
+                    BiliPalyUrlHelper.playUrl(entry)
+                }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw TaskFailureException(CurrentDownloadInfo.STATUS_FAIL_PLAYURL, e)
+        }
+
+        val mediaJsonFile = File(videoDir, "index.json")
+        writeTextAtomic(mediaJsonFile, MiaoJson.toJson(mediaFileInfo))
+
+        when (mediaFileInfo) {
+            is BiliDownloadMediaFileInfo.Type1 -> {
+                downloadType1(task, mediaFileInfo, videoDir)
+            }
+            is BiliDownloadMediaFileInfo.Type2 -> {
+                downloadType2(task, mediaFileInfo, videoDir)
+            }
+            is BiliDownloadMediaFileInfo.None -> {
+                throw TaskFailureException(
+                    CurrentDownloadInfo.STATUS_FAIL_PLAYURL,
+                    IOException(mediaFileInfo.message.ifBlank { "获取播放地址失败" }),
+                )
+            }
+        }
     }
 
-    private suspend fun downloadVideo(
-        currentDownloadInfo: CurrentDownloadInfo,
-        biliDownInfo: BiliDownloadEntryAndPathInfo,
+    private suspend fun downloadType1(
+        task: ActiveTask,
+        mediaFileInfo: BiliDownloadMediaFileInfo.Type1,
+        videoDir: File,
     ) {
-        if (currentDownloadInfo.taskId != currentTaskId) {
-            return
-        }
-        val entry = biliDownInfo.entry
-        val entryDir = File(biliDownInfo.entryDirPath)
-        val videoDir = File(entryDir, entry.type_tag)
-        if (!videoDir.exists()) {
-            videoDir.mkdir()
-        }
-        try {
-            curDownload.value = currentDownloadInfo.copy(
-                status = CurrentDownloadInfo.STATUS_GET_PLAYURL,
+        val entry = task.pathInfo.entry
+        val segment = mediaFileInfo.segment_list.firstOrNull()
+            ?: throw TaskFailureException(
+                CurrentDownloadInfo.STATUS_FAIL_PLAYURL,
+                IOException("暂无可用视频分段"),
             )
-            //获取播放地址并下载
-            val mediaFileInfo = takePrefetchedPlayUrl(biliDownInfo.entryDirPath)
-                ?: BiliPalyUrlHelper.playUrl(entry)
-            val httpHeader = mediaFileInfo.httpHeader()
-            val mediaJsonFile = File(videoDir, "index.json")
-            val mediaJsonStr = MiaoJson.toJson(mediaFileInfo)
-            mediaJsonFile.writeText(mediaJsonStr)
+        val header = mediaFileInfo.httpHeader()
+        val state = task.state
+        state.length = segment.duration
+        state.status = CurrentDownloadInfo.STATUS_DOWNLOADING
+        task.videoSize = segment.bytes
+        task.audioSize = 0L
+        task.audioDone = true
+        synchronized(lock) { publishStatesLocked() }
+        updateNotification()
 
-            if (currentDownloadInfo.taskId != currentTaskId) {
-                return
+        val videoInfo = CurrentDownloadInfo(
+            taskId = task.taskId,
+            parentDirPath = state.parentDirPath,
+            parentId = state.parentId,
+            id = entry.key,
+            name = entry.name,
+            url = segment.url,
+            length = segment.duration,
+            size = segment.bytes,
+            progress = entry.downloaded_bytes,
+            status = CurrentDownloadInfo.STATUS_DOWNLOADING,
+            header = header,
+        )
+        val videoManager = DownloadManager(
+            downloadInfo = videoInfo,
+            urlCandidates = listOf(segment.url) + segment.backup_urls,
+            settings = settings,
+            rateLimiter = rateLimiter,
+        )
+        task.videoManager = videoManager
+        try {
+            videoManager.download(File(videoDir, "0.${mediaFileInfo.format}")) { info ->
+                onManagerProgress(task, isVideo = true, info)
             }
+            task.videoDone = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DownloadPausedException) {
+            throw e
+        } catch (e: Throwable) {
+            throw TaskFailureException(CurrentDownloadInfo.STATUS_FAIL_DOWNLOAD, e)
+        }
+    }
 
-            curMediaFile = mediaJsonFile
-            curMediaFileInfo = mediaFileInfo
-            when (mediaFileInfo) {
-                is BiliDownloadMediaFileInfo.Type1 -> {
-                    // TODO: 多视频文件下载
-                    downloadManager = DownloadManager(scope, currentDownloadInfo.copy(
-                        url = mediaFileInfo.segment_list[0].url,
-                        header = httpHeader,
-                        size = mediaFileInfo.segment_list[0].bytes,
-                        length = mediaFileInfo.segment_list[0].duration
-                    ), this).also {
-                        it.start(File(videoDir, "0" + "." + mediaFileInfo.format))
+    private suspend fun downloadType2(
+        task: ActiveTask,
+        mediaFileInfo: BiliDownloadMediaFileInfo.Type2,
+        videoDir: File,
+    ) {
+        val entry = task.pathInfo.entry
+        val videoFileInfo = mediaFileInfo.video.firstOrNull()
+            ?: throw TaskFailureException(
+                CurrentDownloadInfo.STATUS_FAIL_PLAYURL,
+                IOException("暂无可用视频流"),
+            )
+        val audioFileInfo = mediaFileInfo.audio?.firstOrNull()
+        val header = mediaFileInfo.httpHeader()
+        task.totalTimeMillis = if (mediaFileInfo.duration > 0L) mediaFileInfo.duration * 1000L else 0L
+        task.audioDone = audioFileInfo == null
+        task.audioSize = audioFileInfo?.size ?: 0L
+
+        val state = task.state
+        state.length = mediaFileInfo.duration
+        state.status = CurrentDownloadInfo.STATUS_DOWNLOADING
+        synchronized(lock) {
+            entry.page_data?.let {
+                entry.page_data = it.copy(
+                    height = videoFileInfo.height,
+                    width = videoFileInfo.width,
+                )
+            }
+            entry.ep?.let {
+                entry.ep = it.copy(
+                    height = videoFileInfo.height,
+                    width = videoFileInfo.width,
+                )
+            }
+            publishStatesLocked()
+        }
+        writeTextAtomic(File(task.pathInfo.entryDirPath, "entry.json"), MiaoJson.toJson(entry))
+        updateNotification()
+
+        val videoInfo = CurrentDownloadInfo(
+            taskId = task.taskId,
+            parentDirPath = state.parentDirPath,
+            parentId = state.parentId,
+            id = entry.key,
+            name = entry.name,
+            url = videoFileInfo.base_url,
+            length = mediaFileInfo.duration,
+            size = 0L,
+            progress = 0L,
+            status = CurrentDownloadInfo.STATUS_DOWNLOADING,
+            header = header,
+        )
+        val videoManager = DownloadManager(
+            downloadInfo = videoInfo,
+            urlCandidates = listOf(videoFileInfo.base_url) + videoFileInfo.backup_url.orEmpty(),
+            settings = settings,
+            rateLimiter = rateLimiter,
+        )
+        task.videoManager = videoManager
+
+        val audioManager = audioFileInfo?.let { audio ->
+            val audioInfo = CurrentDownloadInfo(
+                taskId = task.taskId,
+                parentDirPath = state.parentDirPath,
+                parentId = state.parentId,
+                id = entry.key,
+                name = entry.name,
+                url = audio.base_url,
+                length = mediaFileInfo.duration,
+                size = audio.size,
+                progress = 0L,
+                status = CurrentDownloadInfo.STATUS_DOWNLOADING,
+                header = header,
+            )
+            DownloadManager(
+                downloadInfo = audioInfo,
+                urlCandidates = listOf(audio.base_url) + audio.backup_url.orEmpty(),
+                settings = settings,
+                rateLimiter = rateLimiter,
+            ).also { task.audioManager = it }
+        }
+
+        try {
+            coroutineScope {
+                val videoJob = launch(Dispatchers.IO) {
+                    videoManager.download(File(videoDir, "video.m4s")) { info ->
+                        onManagerProgress(task, isVideo = true, info)
                     }
-                    curDownload.value = currentDownloadInfo
+                    task.videoDone = true
+                    onManagerFinished(task, isVideo = true)
                 }
-                is BiliDownloadMediaFileInfo.Type2 -> {
-                    downloadManager = DownloadManager(scope, currentDownloadInfo.copy(
-                        url = mediaFileInfo.video[0].base_url,
-                        header = httpHeader,
-                        size = entry.total_bytes,
-                        length = mediaFileInfo.duration
-                    ), this)
-                    curDownload.value = currentDownloadInfo
-                    downloadManager?.start(File(videoDir, "video.m4s"))
-                    val audio = mediaFileInfo.audio
-                    if (audio != null && audio.isNotEmpty()) {
-                        audioDownloadManager = DownloadManager(scope, CurrentDownloadInfo(
-                            taskId = currentDownloadInfo.taskId,
-                            parentDirPath = currentDownloadInfo.parentDirPath,
-                            parentId = currentDownloadInfo.parentId,
-                            id = currentDownloadInfo.id,
-                            name = entry.name,
-                            url = audio[0].base_url,
-                            header = httpHeader,
-                            size = audio[0].size,
-                            length = mediaFileInfo.duration
-                        ), audioDownloadManagerCallback)
-                        audioDownloadManager?.start(File(videoDir, "audio.m4s"))
+                if (audioManager != null) {
+                    launch(Dispatchers.IO) {
+                        audioManager.download(File(videoDir, "audio.m4s")) { info ->
+                            onManagerProgress(task, isVideo = false, info)
+                        }
+                        task.audioDone = true
+                        onManagerFinished(task, isVideo = false)
                     }
-                    entry.page_data?.let {
-                        entry.page_data = it.copy(
-                            height = mediaFileInfo.video[0].height,
-                            width = mediaFileInfo.video[0].width,
-                        )
+                }
+                videoJob.join()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DownloadPausedException) {
+            throw e
+        } catch (e: TaskFailureException) {
+            throw e
+        } catch (e: Throwable) {
+            throw TaskFailureException(CurrentDownloadInfo.STATUS_FAIL_DOWNLOAD, e)
+        }
+    }
+
+    private fun onManagerProgress(
+        task: ActiveTask,
+        isVideo: Boolean,
+        info: CurrentDownloadInfo,
+    ) {
+        synchronized(lock) {
+            if (task.deleted) return
+            if (isVideo) {
+                if (info.size > 0L) task.videoSize = info.size
+                task.videoProgress = info.progress.coerceAtLeast(0L)
+            } else {
+                if (info.size > 0L) task.audioSize = info.size
+                task.audioProgress = info.progress.coerceAtLeast(0L)
+            }
+            val totalSize = task.videoSize + task.audioSize
+            val totalProgress = task.videoProgress + task.audioProgress
+            task.state.size = totalSize
+            task.state.progress = if (totalSize > 0L) totalProgress.coerceAtMost(totalSize) else totalProgress
+            if (task.state.status != CurrentDownloadInfo.STATUS_GET_DANMAKU &&
+                task.state.status != CurrentDownloadInfo.STATUS_GET_PLAYURL
+            ) {
+                task.state.status = if (task.videoDone && !task.audioDone) {
+                    CurrentDownloadInfo.STATUS_AUDIO_DOWNLOADING
+                } else {
+                    CurrentDownloadInfo.STATUS_DOWNLOADING
+                }
+            }
+            if (totalSize > 0L && task.pathInfo.entry.total_bytes != totalSize) {
+                task.pathInfo.entry.total_bytes = totalSize
+                publishListLocked()
+            }
+            publishStatesLocked()
+        }
+        updateNotification()
+    }
+
+    private fun onManagerFinished(task: ActiveTask, isVideo: Boolean) {
+        synchronized(lock) {
+            if (task.deleted) return
+            if (isVideo && task.videoSize > 0L) {
+                task.videoProgress = task.videoSize
+            }
+            if (!isVideo && task.audioSize > 0L) {
+                task.audioProgress = task.audioSize
+            }
+            val totalSize = task.videoSize + task.audioSize
+            val totalProgress = task.videoProgress + task.audioProgress
+            task.state.size = totalSize
+            task.state.progress = if (totalSize > 0L) {
+                totalProgress.coerceAtMost(totalSize)
+            } else {
+                totalProgress
+            }
+            if (task.videoDone && task.audioDone) {
+                task.state.status = CurrentDownloadInfo.STATUS_DOWNLOADING
+            } else if (task.videoDone && !task.audioDone) {
+                task.state.status = CurrentDownloadInfo.STATUS_AUDIO_DOWNLOADING
+            }
+            publishStatesLocked()
+        }
+        updateNotification()
+    }
+
+    private fun updateTaskStatus(task: ActiveTask, status: Int) {
+        synchronized(lock) {
+            if (task.deleted) return
+            task.state.status = status
+            publishStatesLocked()
+        }
+        updateNotification()
+    }
+
+    private fun finalizeTask(
+        task: ActiveTask,
+        finalStatus: Int?,
+        failure: Throwable?,
+    ) {
+        var completed = false
+        var failed = false
+        var completedInfo: CurrentDownloadInfo? = null
+        val deleted = task.deleted
+        val entry = task.pathInfo.entry
+        synchronized(lock) {
+            activeTasks.remove(task.pathInfo.entryDirPath)
+            val totalSize = task.videoSize + task.audioSize
+            val totalProgress = task.videoProgress + task.audioProgress
+            task.state.size = if (totalSize > 0L) totalSize else task.state.size
+            task.state.progress = if (totalSize > 0L) {
+                totalProgress.coerceAtMost(totalSize)
+            } else {
+                totalProgress
+            }
+            when {
+                deleted -> {
+                    pausedStates.remove(entry.key)
+                    publishStatesLocked()
+                }
+                finalStatus == CurrentDownloadInfo.STATUS_COMPLETED -> {
+                    completed = true
+                    entry.is_completed = true
+                    entry.total_bytes = task.state.size
+                    entry.downloaded_bytes = task.state.size
+                    if (task.totalTimeMillis > 0L) {
+                        entry.total_time_milli = task.totalTimeMillis
                     }
-                    entry.ep?.let {
-                        entry.ep = it.copy(
-                            height = mediaFileInfo.video[0].height,
-                            width = mediaFileInfo.video[0].width,
-                        )
-                    }
-                    updateBiliDownloadEntryJson(biliDownInfo.entryDirPath, entry)
+                    task.state.progress = task.state.size
+                    task.state.status = CurrentDownloadInfo.STATUS_COMPLETED
+                    completedInfo = task.state.copy()
+                    pausedStates.remove(entry.key)
+                    publishStatesLocked()
+                    publishListLocked()
                 }
                 else -> {
-
+                    val status = finalStatus ?: CurrentDownloadInfo.STATUS_PAUSE
+                    task.state.status = status
+                    if (status < 0) {
+                        failed = true
+                    }
+                    if (task.state.size > 0L) {
+                        entry.total_bytes = task.state.size
+                    }
+                    entry.downloaded_bytes = task.state.progress
+                    pausedStates[entry.key] = task.state.copy()
+                    publishStatesLocked()
+                    publishListLocked()
                 }
             }
-            // 当前分P已经开始下载，趁这段时间把队列里下一个分P的播放地址解析好
-            waitDownloadQueue.firstOrNull()?.let(::prefetchPlayUrl)
-        } catch (e: Exception) {
-            curDownload.value = currentDownloadInfo.copy(
-                status = CurrentDownloadInfo.STATUS_FAIL_PLAYURL,
-            )
-            e.printStackTrace()
         }
-    }
-
-    /**
-     * 预取播放地址。
-     *
-     * 每个分P都要先请求一次 playurl 才能开始下载，串行处理时每次分P切换都会停顿一下。
-     * 在队列里还没轮到时提前解析，真正开始下载就能直接命中缓存。
-     */
-    private fun prefetchPlayUrl(biliDownInfo: BiliDownloadEntryAndPathInfo) {
-        val key = biliDownInfo.entryDirPath
-        if (playUrlCache.value.containsKey(key) || playUrlPrefetching.value.contains(key)) {
-            return
-        }
-        playUrlPrefetching.update { it + key }
-        scope.launch {
-            try {
-                val mediaFileInfo = BiliPalyUrlHelper.playUrl(biliDownInfo.entry)
-                playUrlCache.update { it + (key to mediaFileInfo) }
-            } catch (e: Exception) {
-                // 预取失败不影响正常流程，真正开始下载时会重新请求
-            } finally {
-                playUrlPrefetching.update { it - key }
+        if (!deleted) {
+            runCatching {
+                writeTextAtomic(
+                    File(task.pathInfo.entryDirPath, "entry.json"),
+                    MiaoJson.toJson(entry),
+                )
             }
         }
-    }
-
-    /** 取出预取到的播放地址，没有预取到时返回 null。 */
-    private fun takePrefetchedPlayUrl(entryDirPath: String): BiliDownloadMediaFileInfo? {
-        val mediaFileInfo = playUrlCache.value[entryDirPath] ?: return null
-        playUrlCache.update { it - entryDirPath }
-        return mediaFileInfo
+        if (deleted) {
+            // 删除流程会在任务结束后删除文件并更新列表
+        } else if (failed) {
+            failure?.printStackTrace()
+            completedInfo = null
+            notifier.showErrorStatusNotify(task.state.copy())
+        } else if (completed) {
+            completedInfo?.let { notifier.showCompletedStatusNotify(it) }
+        }
+        dispatch()
+        updateNotification()
     }
 
     fun cancelDownload(taskId: Long) {
-        if (taskId == currentTaskId) {
-            downloadManager?.cancel()
-            audioDownloadManager?.cancel()
-            downloadManager = null
-            audioDownloadManager = null
-            currentTaskId = 0L
-            stopDownload()
+        var changed = false
+        synchronized(lock) {
+            val task = activeTasks.values.firstOrNull { it.taskId == taskId }
+            if (task != null) {
+                task.cancelledByUser = true
+                task.videoManager?.cancel()
+                task.audioManager?.cancel()
+                task.job?.cancel()
+                changed = true
+            } else {
+                val queued = queuedTasks.firstOrNull { it.taskId == taskId }
+                if (queued != null) {
+                    queuedTasks.remove(queued)
+                    val paused = queued.state.copy(status = CurrentDownloadInfo.STATUS_PAUSE)
+                    pausedStates[paused.id] = paused
+                    publishStatesLocked()
+                    changed = true
+                }
+            }
+        }
+        if (changed) {
+            dispatch()
+            updateNotification()
         }
     }
 
     /**
-     * 结束当前任务
+     * 暂停全部任务（包括等待队列）。
      */
-    fun stopDownload() {
-        curDownload.value?.let { cur ->
-            val entryAndPathInfo = downloadList.find {
-                cur.id == it.entry.key
-            }
-            if (entryAndPathInfo != null) {
-                entryAndPathInfo.entry.total_bytes = cur.size
-                entryAndPathInfo.entry.downloaded_bytes = cur.progress
-                updateBiliDownloadEntryJson(
-                    entryAndPathInfo.entryDirPath,
-                    entryAndPathInfo.entry,
-                )
-                downloadListVersion.value++
-                downloadManager?.cancel()
-            }
+    fun pauseAll() {
+        scope.launch {
+            pauseAllAndWait()
         }
-        curDownload.value = null
-        curMediaFile = null
-        curMediaFileInfo = null
-        nextDownload()
     }
 
     /**
-     * 删除当前任务
+     * 暂停全部并等待所有活动任务退出，供 Android 前台服务超时等场景调用。
+     */
+    suspend fun pauseAllAndWait() {
+        controlMutex.withLock {
+            val tasks: List<ActiveTask>
+            synchronized(lock) {
+                queuedTasks.clear()
+                tasks = activeTasks.values.toList()
+                tasks.forEach {
+                    it.cancelledByUser = true
+                    it.videoManager?.cancel()
+                    it.audioManager?.cancel()
+                    it.job?.cancel()
+                }
+                publishStatesLocked()
+            }
+            tasks.forEach { it.job?.join() }
+            synchronized(lock) {
+                publishStatesLocked()
+            }
+            dispatch()
+            updateNotification()
+        }
+    }
+
+    /**
+     * 继续全部未完成任务。
+     */
+    fun resumeAll() {
+        scope.launch {
+            // 服务可能刚从通知动作/系统重建中启动，先等待磁盘列表加载完成再继续任务
+            withTimeoutOrNull(5_000L) {
+                isReady.first { it }
+            }
+            controlMutex.withLock {
+                val pending = synchronized(lock) {
+                    _downloadList.filter { !it.entry.is_completed }
+                }
+                for (pathInfo in pending) {
+                    synchronized(lock) {
+                        val alreadyActive = activeTasks.containsKey(pathInfo.entryDirPath)
+                        val alreadyQueued = queuedTasks.any {
+                            it.pathInfo.entryDirPath == pathInfo.entryDirPath
+                        }
+                        if (!alreadyActive && !alreadyQueued) {
+                            val taskId = idCounter++
+                            val state = makeState(pathInfo, taskId)
+                            pausedStates.remove(pathInfo.entry.key)
+                            queuedTasks.add(QueuedTask(pathInfo, taskId, state))
+                            publishStatesLocked()
+                        }
+                    }
+                    prefetchPlayUrl(pathInfo)
+                }
+                dispatch()
+                updateNotification()
+            }
+        }
+    }
+
+    /**
+     * 删除当前任务。
      */
     fun deleteDownload(
         pageDirPath: String,
         entryDirPath: String,
     ) {
-        val index = downloadList.indexOfFirst {
-            it.pageDirPath == pageDirPath && it.entryDirPath == entryDirPath
-        }
-        if (index != -1) {
-            // 如果为当前下载任务则先停止任务
-            val entryAndPathInfo = downloadList[index]
-            if (curDownload.value?.id == entryAndPathInfo.entry.key) {
-                cancelDownload(currentTaskId)
+        var activeJob: Job? = null
+        var key: Long? = null
+        synchronized(lock) {
+            queuedTasks.removeAll { it.pathInfo.entryDirPath == entryDirPath }
+            val task = activeTasks[entryDirPath]
+            val existing = _downloadList.find { it.entryDirPath == entryDirPath }
+            key = existing?.entry?.key
+            if (task != null) {
+                task.deleted = true
+                task.videoManager?.cancel()
+                task.audioManager?.cancel()
+                task.job?.cancel()
+                activeJob = task.job
+                publishStatesLocked()
+            } else {
+                _downloadList.removeAll { it.entryDirPath == entryDirPath }
+                key?.let { pausedStates.remove(it) }
+                publishListLocked()
+                publishStatesLocked()
             }
         }
+        if (activeJob != null) {
+            scope.launch {
+                activeJob?.join()
+                deleteFiles(pageDirPath, entryDirPath)
+                synchronized(lock) {
+                    _downloadList.removeAll { it.entryDirPath == entryDirPath }
+                    key?.let { pausedStates.remove(it) }
+                    publishListLocked()
+                    publishStatesLocked()
+                }
+                updateNotification()
+                dispatch()
+            }
+        } else {
+            deleteFiles(pageDirPath, entryDirPath)
+            updateNotification()
+            dispatch()
+        }
+    }
+
+    private fun deleteFiles(pageDirPath: String, entryDirPath: String) {
         val downloadDir = File(pageDirPath)
         if (downloadDir.exists()) {
             val entryDir = File(entryDirPath)
             if (entryDir.exists()) {
                 entryDir.deleteRecursively()
             }
-            if (downloadDir.listFiles()?.size == 0) {
+            if (downloadDir.listFiles()?.isEmpty() == true) {
                 downloadDir.delete()
             }
         }
-        if (index != -1) {
-            // 从列表移除
-            downloadList.removeAt(index)
-            downloadListVersion.value++
-        }
     }
 
-    /**
-     * 完成下载
-     */
-    private fun completeDownload() {
-        val (_, entryDirPath, entry) = curBiliDownloadEntryAndPathInfo ?: return
-        entry.downloaded_bytes = entry.total_bytes
-        entry.total_bytes = entry.total_bytes
-        entry.is_completed = true
-        entry.total_time_milli = (curDownload.value?.length ?: 0L) * 1000
-        updateBiliDownloadEntryJson(entryDirPath, entry)
-        downloadListVersion.value++
-        curDownload.value = null
-        curMediaFile = null
-        curMediaFileInfo = null
-        downloadManager = null
-        audioDownloadManager = null
-        nextDownload()
-    }
-
-    /**
-     * 完成下载
-     */
-    private fun nextDownload() {
-        if (waitDownloadQueue.isNotEmpty()) {
-            val next = waitDownloadQueue[0]
-            waitDownloadQueue.removeAt(0)
-            if (downloadList.indexOfFirst { it.entry.key == next.entry.key } != -1) {
-                startDownload(next)
-            } else {
-                nextDownload()
+    private fun prefetchPlayUrl(pathInfo: BiliDownloadEntryAndPathInfo) {
+        val key = pathInfo.entryDirPath
+        synchronized(lock) {
+            if (playUrlCache.containsKey(key) || playUrlPrefetching.contains(key)) {
+                return
             }
+            playUrlPrefetching.add(key)
         }
-    }
-
-    override fun onTaskRunning(info: CurrentDownloadInfo) {
-        // 获取视频文件长度
-        if (info.progress == 0L && info.size != 0L) {
-            (curMediaFileInfo as? BiliDownloadMediaFileInfo.Type2)?.let {
-                if (it.video[0].size == 0L && info.size != 0L) {
-                    it.video[0].size = info.size
-                    val mediaJsonStr = MiaoJson.toJson(it)
-                    curMediaFile?.writeText(mediaJsonStr)
+        scope.launch {
+            try {
+                val mediaFileInfo = BiliPalyUrlHelper.playUrl(pathInfo.entry)
+                synchronized(lock) {
+                    playUrlCache[key] = mediaFileInfo
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 预取失败不影响正常流程，真正开始下载时会重新请求
+            } finally {
+                synchronized(lock) {
+                    playUrlPrefetching.remove(key)
                 }
             }
-            val entryAndPathInfo = downloadList.find {
-                info.id == it.entry.key
-            }
-            if (entryAndPathInfo != null) {
-                entryAndPathInfo.entry.total_bytes = info.size
-                updateBiliDownloadEntryJson(
-                    entryAndPathInfo.entryDirPath,
-                    entryAndPathInfo.entry,
-                )
-                downloadListVersion.value++
-            }
-        }
-        curDownload.value = info.copy()
-    }
-
-    override fun onTaskComplete(info: CurrentDownloadInfo) {
-        if (info.size == 0L || info.size != info.progress) {
-            // TODO: 未知错误
-            return
-        }
-        when (audioDownloadManager?.downloadInfo?.status) {
-            CurrentDownloadInfo.STATUS_DOWNLOADING -> {
-                // 等待音频下载完成
-                curDownload.value = info.copy(
-                    status = CurrentDownloadInfo.STATUS_AUDIO_DOWNLOADING
-                )
-            }
-            CurrentDownloadInfo.STATUS_FAIL_DOWNLOAD -> {
-                // 重新下载音频
-                curBiliDownloadEntryAndPathInfo?.let(::startDownload)
-            }
-            CurrentDownloadInfo.STATUS_COMPLETED, null -> {
-                // 完成下载
-                notifier.showCompletedStatusNotify(info)
-                completeDownload()
-            }
         }
     }
 
-    override fun onTaskError(info: CurrentDownloadInfo, error: Throwable) {
-        error.printStackTrace()
-        curDownload.value = info.copy(
-            status = CurrentDownloadInfo.STATUS_FAIL_DOWNLOAD
-        )
-        notifier.showErrorStatusNotify(info)
-        val entryAndPathInfo = downloadList.find {
-            info.id == it.entry.key
-        }
-        if (entryAndPathInfo != null) {
-            entryAndPathInfo.entry.total_bytes = info.size
-            entryAndPathInfo.entry.downloaded_bytes = info.progress
-            updateBiliDownloadEntryJson(
-                entryAndPathInfo.entryDirPath,
-                entryAndPathInfo.entry,
-            )
-            downloadListVersion.value++
+    private fun takePrefetchedPlayUrl(entryDirPath: String): BiliDownloadMediaFileInfo? {
+        synchronized(lock) {
+            return playUrlCache.remove(entryDirPath)
         }
     }
 
-    private fun updateBiliDownloadEntryJson(
-        entryDirPath: String,
-        entry: BiliDownloadEntryInfo,
-    ) {
-        // 保存视频信息
-        val entryJsonFile = File(entryDirPath, "entry.json")
-        val entryJsonStr = MiaoJson.toJson(entry)
-        entryJsonFile.writeText(entryJsonStr)
+    private fun publishListLocked() {
+        downloadListFlow.value = _downloadList.toList()
+        downloadListVersion.value = downloadListVersion.value + 1
     }
 
-    fun getDownloadPath(): String = downloadPathProvider.downloadPath
+    private fun publishStatesLocked() {
+        val map = LinkedHashMap<Long, CurrentDownloadInfo>()
+        for ((key, state) in pausedStates) {
+            map[key] = state.copy()
+        }
+        for (queued in queuedTasks) {
+            map[queued.state.id] = queued.state.copy()
+        }
+        for (task in activeTasks.values) {
+            map[task.state.id] = task.state.copy()
+        }
+        downloadStates.value = map
+        curDownload.value = activeTasks.values.lastOrNull()?.state?.copy()
+    }
+
+    private fun updateNotification() {
+        val states = downloadStates.value.values.toList()
+        val active = states.filter { it.status in ACTIVE_STATUSES }
+        val hasUnfinished = downloadList.any { !it.entry.is_completed }
+        notifier.notifyTasks(active, hasUnfinished)
+    }
 
     private fun getDownloadFileDir(biliEntry: BiliDownloadEntryInfo): File {
         var dirName = ""
@@ -568,15 +943,26 @@ abstract class BaseDownloadService(
             pageDirName = "c_" + page.cid
         }
         val downloadDir = File(getDownloadPath(), dirName)
-        // 创建文件夹
         if (!downloadDir.exists()) {
-            downloadDir.mkdir()
+            downloadDir.mkdirs()
         }
         val pageDir = File(downloadDir, pageDirName)
         if (!pageDir.exists()) {
-            pageDir.mkdir()
+            pageDir.mkdirs()
         }
         return pageDir
+    }
+
+    fun getDownloadPath(): String = downloadPathProvider.downloadPath
+
+    companion object {
+        private val ACTIVE_STATUSES = setOf(
+            CurrentDownloadInfo.STATUS_WAIT,
+            CurrentDownloadInfo.STATUS_GET_DANMAKU,
+            CurrentDownloadInfo.STATUS_GET_PLAYURL,
+            CurrentDownloadInfo.STATUS_DOWNLOADING,
+            CurrentDownloadInfo.STATUS_AUDIO_DOWNLOADING,
+        )
     }
 }
 
@@ -594,22 +980,30 @@ interface DownloadPathProvider {
  * 下载状态通知器抽象，由平台实现（系统通知 / 桌面通知）。
  */
 interface DownloadNotifier {
-    /** 更新进行中任务的状态。 */
-    fun notifyData(info: CurrentDownloadInfo)
+    /**
+     * 活动任务集合变化或进度更新。
+     *
+     * @param active 正在排队/准备/下载的任务（含等待队列）
+     * @param hasUnfinished 是否还有未完成的任务（含暂停/失败）
+     */
+    fun notifyTasks(active: List<CurrentDownloadInfo>, hasUnfinished: Boolean)
+
     /** 显示下载完成通知。 */
     fun showCompletedStatusNotify(info: CurrentDownloadInfo)
+
     /** 显示下载出错通知。 */
     fun showErrorStatusNotify(info: CurrentDownloadInfo)
+
     /** 取消进行中任务的显示。 */
     fun cancel()
 }
 
 /**
  * 无操作的通知器，桌面端可作为默认实现，
- * 状态仍可通过 [BaseDownloadService.curDownload] StateFlow 获取。
+ * 状态仍可通过 [BaseDownloadService.downloadStates] StateFlow 获取。
  */
 object NoopDownloadNotifier : DownloadNotifier {
-    override fun notifyData(info: CurrentDownloadInfo) {}
+    override fun notifyTasks(active: List<CurrentDownloadInfo>, hasUnfinished: Boolean) {}
     override fun showCompletedStatusNotify(info: CurrentDownloadInfo) {}
     override fun showErrorStatusNotify(info: CurrentDownloadInfo) {}
     override fun cancel() {}

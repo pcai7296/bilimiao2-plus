@@ -8,7 +8,7 @@ import java.io.File
 
 /**
  * 桌面端下载服务：基于 [BaseDownloadService]，使用 SupervisorJob+IO 协程作用域，
- * 桌面端不弹出系统通知（状态可通过 [curDownload] StateFlow 在 UI 中观察）。
+ * 桌面端不弹出系统通知（状态可通过 [BaseDownloadService.downloadStates] StateFlow 在 UI 中观察）。
  *
  * 下载目录：`PlatformProviders.context.filesDir/download`，与应用其他持久化数据共存。
  */

@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity(), DIAware {
         bindSingleton<ProxyRepository> { ProxyRepositoryAndroid(this@MainActivity) }
         bindSingleton<AppInfo> { AppInfoAndroid(this@MainActivity) }
         bindSingleton<FileStorage> { FileStorageAndroid(this@MainActivity) }
-        bindSingleton<DownloadManager> { DownloadManagerAndroid(this@MainActivity) }
+        bindSingleton<DownloadManager> { DownloadManagerAndroid.get(this@MainActivity) }
         bindSingleton<DensitySettingLauncher> { DensitySettingLauncherAndroid(this@MainActivity) }
     }
 
