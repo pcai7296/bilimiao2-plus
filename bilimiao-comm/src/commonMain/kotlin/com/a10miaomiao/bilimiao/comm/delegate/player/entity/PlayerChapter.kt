@@ -13,5 +13,6 @@ data class PlayerChapter(
     val toSeconds: Long,
 ) {
     val startMillis: Long get() = fromSeconds.coerceAtLeast(0L) * 1000L
+    val endMillis: Long get() = toSeconds.coerceAtLeast(0L) * 1000L
     val durationMillis: Long get() = (toSeconds - fromSeconds).coerceAtLeast(0L) * 1000L
 }

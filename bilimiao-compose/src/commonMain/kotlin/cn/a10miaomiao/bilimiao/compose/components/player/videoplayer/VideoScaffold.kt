@@ -147,6 +147,7 @@ fun VideoScaffold(
     // 字幕作为独立层（弹幕与手势之间），根据该高度决定底部边距：
     // 控制器显示时避让到底栏上方，隐藏时画面底部留白，展开/收起动画过程中逐帧平滑跟随。
     val density = LocalDensity.current
+    val bottomInsetDp = with(density) { contentWindowInsets.getBottom(this).toDp() }
     var bottomControlsHeightDp by remember { mutableStateOf(0.dp) }
 
     // 使用标准的 fadeIn/fadeOut 替换 AniMotionScheme 的动画
@@ -447,15 +448,25 @@ fun VideoScaffold(
                     }
                 }
 
-                Box(Modifier.matchParentSize()) {
-                    Column(Modifier.windowInsetsPadding(contentWindowInsets)) {
-                        Box(Modifier.weight(0.5f))
-                        Row(
-                            Modifier.weight(0.5f),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            leftBottomTips()
-                        }
+                // 左下角提示（如章节入口）：贴在画面左下角、底部控制栏上方；
+                // 控制器隐藏时按底边留白，避免被进度条/系统导航条挡住。
+                Box(
+                    Modifier.matchParentSize()
+                        .windowInsetsPadding(
+                            contentWindowInsets.only(
+                                WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                            )
+                        ),
+                    contentAlignment = Alignment.BottomStart,
+                ) {
+                    Box(
+                        Modifier.padding(
+                            start = 12.dp,
+                            bottom = (bottomControlsHeightDp - bottomInsetDp)
+                                .coerceAtLeast(0.dp) + 8.dp,
+                        )
+                    ) {
+                        leftBottomTips()
                     }
                 }
                 // 悬浮消息, 例如正在缓冲

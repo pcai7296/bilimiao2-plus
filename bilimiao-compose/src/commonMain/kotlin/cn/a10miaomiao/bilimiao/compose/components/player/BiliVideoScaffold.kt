@@ -7,6 +7,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,12 +31,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.PictureInPicture
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
@@ -56,6 +60,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -104,6 +109,7 @@ import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.top.PlayerT
 import cn.a10miaomiao.bilimiao.compose.components.status.BiliAnimTV
 import cn.a10miaomiao.bilimiao.compose.pages.bangumi.BangumiEpisodesPage
 import cn.a10miaomiao.bilimiao.compose.pages.player.SendDanmakuPage
+import cn.a10miaomiao.bilimiao.compose.pages.player.VideoChaptersPage
 import cn.a10miaomiao.bilimiao.compose.pages.playlist.PlayListPage
 import cn.a10miaomiao.bilimiao.compose.pages.setting.AutoStopTimerPage
 import cn.a10miaomiao.bilimiao.compose.pages.setting.DanmakuDisplaySettingPage
@@ -124,6 +130,7 @@ import com.a10miaomiao.bilimiao.comm.delegate.player.FullscreenMode
 import com.a10miaomiao.bilimiao.comm.delegate.player.PlayerDelegateImpl
 import com.a10miaomiao.bilimiao.comm.delegate.player.VideoPlayerSource
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlaybackStatus
+import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlayerChapter
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlayerSourceInfo
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.SubtitleSourceInfo
 import com.a10miaomiao.bilimiao.comm.store.PlayListStore
@@ -241,6 +248,11 @@ fun BiliVideoScaffold(
         } else {
             subtitleList.filter { it.ai_status == 0 }
         }
+    }
+    // 当前播放位置所在章节，用于左下角“章节 · xx”入口
+    val currentChapter = remember(sourceState.chapters, currentPosition) {
+        val chapters = sourceState.chapters
+        chapters.lastOrNull { it.startMillis <= currentPosition } ?: chapters.firstOrNull()
     }
 
     // 播放器控制依赖的服务（通过 Kodein 注入）
@@ -1060,6 +1072,15 @@ fun BiliVideoScaffold(
 //                    onClickFullscreen = onToggleFullscreen,
 //                )
             },
+            leftBottomTips = {
+                val chapter = currentChapter
+                if (chapter != null && !inPictureInPicture && !isLocked) {
+                    PlayerChapterEntry(
+                        chapter = chapter,
+                        onClick = { bottomSheetState.open(VideoChaptersPage()) },
+                    )
+                }
+            },
             leftSideButtons = {
                 // 小屏（非全屏）模式在画面左侧提供弹幕发送入口（与右侧锁定按钮对称）；
                 // 全屏模式已有底部弹幕输入条，此处不重复显示
@@ -1135,6 +1156,39 @@ private fun SmallScreenDanmakuSendButton(
                 )
             }
         }
+    }
+}
+
+/**
+ * 画面左下角的章节入口，样式参照 B 站“章节 · 当前章节 >”。
+ */
+@Composable
+private fun PlayerChapterEntry(
+    chapter: PlayerChapter,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color.Black.copy(alpha = 0.35f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "章节 · ${chapter.title}",
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 180.dp),
+        )
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = "查看章节",
+            tint = Color.White,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

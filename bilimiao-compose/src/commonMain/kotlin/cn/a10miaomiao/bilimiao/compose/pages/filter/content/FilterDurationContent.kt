@@ -33,7 +33,8 @@ fun FilterDurationContent() {
                 )
             }
             sliderIntPreference(
-                key = SettingPreferences.FilterDurationMaxMinutes.name,
+                // 可接受的最短时长：小于该值的视频会被屏蔽
+                key = SettingPreferences.FilterDurationMinMinutes.name,
                 defaultValue = 0,
                 title = {
                     Text("屏蔽时长小于")
@@ -52,7 +53,8 @@ fun FilterDurationContent() {
                 }
             )
             sliderIntPreference(
-                key = SettingPreferences.FilterDurationMinMinutes.name,
+                // 可接受的最长时长：大于该值的视频会被屏蔽
+                key = SettingPreferences.FilterDurationMaxMinutes.name,
                 defaultValue = 0,
                 title = {
                     Text("屏蔽时长大于")

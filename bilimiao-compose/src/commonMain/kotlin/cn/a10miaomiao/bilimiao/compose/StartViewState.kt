@@ -48,7 +48,10 @@ class StartViewState(
     fun setTouchStartTop(topHeightPx: Float, windowHeightPx: Int, density: Float) {
         var topHeightDp = topHeightPx / density
         val windowHeightDp = windowHeightPx / density
-        topHeightDp = min(topHeightDp - 200, windowHeightDp - 400)
+        // 个人面板内容本身大约需要 600dp 高度；给底部至少留出
+        // START_VIEW_MIN_VISIBLE_HEIGHT_DP，避免从屏幕底部附近呼出时
+        // 面板下半部分被挤出屏幕。屏幕不够高时直接顶到最上方。
+        topHeightDp = min(topHeightDp - 200, windowHeightDp - START_VIEW_MIN_VISIBLE_HEIGHT_DP)
         topHeightDp = max(topHeightDp, 0f)
         _touchStart.value = topHeightDp
     }
@@ -90,6 +93,7 @@ class StartViewState(
         const val DRAWER_STATE_SETTLING = 2
         const val DRAWER_STATE_EXPANDED = 3
         const val DRAWER_STATE_COLLAPSED = 4
+        private const val START_VIEW_MIN_VISIBLE_HEIGHT_DP = 640f
     }
 
 }
