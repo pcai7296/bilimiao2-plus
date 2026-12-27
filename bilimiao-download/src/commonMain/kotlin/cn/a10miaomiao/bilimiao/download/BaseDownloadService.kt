@@ -102,6 +102,10 @@ abstract class BaseDownloadService(
         @Volatile
         var audioDone = true
 
+        /** 是否已经进入音频下载阶段（此时进度条只展示音频进度）。 */
+        @Volatile
+        var audioPhase = false
+
         @Volatile
         var videoSize = 0L
 
@@ -544,24 +548,30 @@ abstract class BaseDownloadService(
         }
 
         try {
-            coroutineScope {
-                val videoJob = launch(Dispatchers.IO) {
-                    videoManager.download(File(videoDir, "video.m4s")) { info ->
-                        onManagerProgress(task, isVideo = true, info)
-                    }
-                    task.videoDone = true
-                    onManagerFinished(task, isVideo = true)
+            // 先下视频，进度条跑完后重置为音频进度再下载音频
+            videoManager.download(File(videoDir, "video.m4s")) { info ->
+                onManagerProgress(task, isVideo = true, info)
+            }
+            task.videoDone = true
+            onPhaseFinished(task, isVideo = true)
+            if (audioManager != null) {
+                // 给 UI 一帧时间显示视频分量跑满，再重置为音频进度
+                delay(150L)
+                synchronized(lock) {
+                    task.audioPhase = true
+                    task.audioDone = false
+                    task.audioProgress = 0L
+                    task.state.size = task.audioSize
+                    task.state.progress = 0L
+                    task.state.status = CurrentDownloadInfo.STATUS_AUDIO_DOWNLOADING
+                    publishStatesLocked()
                 }
-                if (audioManager != null) {
-                    launch(Dispatchers.IO) {
-                        audioManager.download(File(videoDir, "audio.m4s")) { info ->
-                            onManagerProgress(task, isVideo = false, info)
-                        }
-                        task.audioDone = true
-                        onManagerFinished(task, isVideo = false)
-                    }
+                updateNotification()
+                audioManager.download(File(videoDir, "audio.m4s")) { info ->
+                    onManagerProgress(task, isVideo = false, info)
                 }
-                videoJob.join()
+                task.audioDone = true
+                onPhaseFinished(task, isVideo = false)
             }
         } catch (e: CancellationException) {
             throw e
@@ -589,13 +599,26 @@ abstract class BaseDownloadService(
                 task.audioProgress = info.progress.coerceAtLeast(0L)
             }
             val totalSize = task.videoSize + task.audioSize
-            val totalProgress = task.videoProgress + task.audioProgress
-            task.state.size = totalSize
-            task.state.progress = if (totalSize > 0L) totalProgress.coerceAtMost(totalSize) else totalProgress
+            // 进度条按阶段展示：视频阶段看视频进度，音频阶段看音频进度
+            if (task.audioPhase) {
+                task.state.size = task.audioSize
+                task.state.progress = if (task.audioSize > 0L) {
+                    task.audioProgress.coerceAtMost(task.audioSize)
+                } else {
+                    task.audioProgress
+                }
+            } else {
+                task.state.size = task.videoSize
+                task.state.progress = if (task.videoSize > 0L) {
+                    task.videoProgress.coerceAtMost(task.videoSize)
+                } else {
+                    task.videoProgress
+                }
+            }
             if (task.state.status != CurrentDownloadInfo.STATUS_GET_DANMAKU &&
                 task.state.status != CurrentDownloadInfo.STATUS_GET_PLAYURL
             ) {
-                task.state.status = if (task.videoDone && !task.audioDone) {
+                task.state.status = if (task.audioPhase) {
                     CurrentDownloadInfo.STATUS_AUDIO_DOWNLOADING
                 } else {
                     CurrentDownloadInfo.STATUS_DOWNLOADING
@@ -610,7 +633,10 @@ abstract class BaseDownloadService(
         updateNotification()
     }
 
-    private fun onManagerFinished(task: ActiveTask, isVideo: Boolean) {
+    /**
+     * 单个阶段（视频或音频）下载完成时把进度条补齐到 100%。
+     */
+    private fun onPhaseFinished(task: ActiveTask, isVideo: Boolean) {
         synchronized(lock) {
             if (task.deleted) return
             if (isVideo && task.videoSize > 0L) {
@@ -619,18 +645,12 @@ abstract class BaseDownloadService(
             if (!isVideo && task.audioSize > 0L) {
                 task.audioProgress = task.audioSize
             }
-            val totalSize = task.videoSize + task.audioSize
-            val totalProgress = task.videoProgress + task.audioProgress
-            task.state.size = totalSize
-            task.state.progress = if (totalSize > 0L) {
-                totalProgress.coerceAtMost(totalSize)
+            if (isVideo) {
+                task.state.size = task.videoSize
+                task.state.progress = task.videoProgress
             } else {
-                totalProgress
-            }
-            if (task.videoDone && task.audioDone) {
-                task.state.status = CurrentDownloadInfo.STATUS_DOWNLOADING
-            } else if (task.videoDone && !task.audioDone) {
-                task.state.status = CurrentDownloadInfo.STATUS_AUDIO_DOWNLOADING
+                task.state.size = task.audioSize
+                task.state.progress = task.audioProgress
             }
             publishStatesLocked()
         }

@@ -24,7 +24,8 @@ data class CurrentDownloadInfo(
             "正在下载 ${percent.format(2)}%"
         }
         STATUS_AUDIO_DOWNLOADING -> {
-            "正在下载音频"
+            val percent = if (size > 0) progress * 100.0 / size else 0.0
+            "正在下载音频 ${percent.format(2)}%"
         }
         STATUS_COMPLETED -> "下载完成"
         STATUS_PAUSE -> "暂停中"
