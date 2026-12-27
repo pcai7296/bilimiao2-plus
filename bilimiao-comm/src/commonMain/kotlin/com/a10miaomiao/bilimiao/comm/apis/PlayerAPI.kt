@@ -316,11 +316,12 @@ class PlayerAPI {
         val base_url: String,
         val backup_url: List<String>?,
         val mime_type: String,
-        val codecid: Int,
+        // TV 接口的音频流不返回这些字段，给默认值避免整包解析失败
+        val codecid: Int = 0,
         val codecs: String,
-        val width: Int,
-        val height: Int,
-        val frame_rate: String,
+        val width: Int = 0,
+        val height: Int = 0,
+        val frame_rate: String = "",
         val segment_base: SegmentBase,
     )
 
