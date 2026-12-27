@@ -3,6 +3,7 @@ package com.a10miaomiao.bilimiao.comm.delegate.player
 import cn.a10miaomiao.bilimiao.danmaku.parser.BaseDanmakuParser
 import com.a10miaomiao.bilimiao.comm.datastore.SettingConstants
 import com.a10miaomiao.bilimiao.comm.datastore.SettingPreferences
+import com.a10miaomiao.bilimiao.comm.datastore.editPreferences
 import com.a10miaomiao.bilimiao.comm.datastore.mapPreferences
 import com.a10miaomiao.bilimiao.comm.entity.player.SubtitleJsonInfo
 import com.a10miaomiao.bilimiao.comm.entity.player.toVideoPlayerSource
@@ -195,22 +196,26 @@ class PlayerDelegateImpl(
         _sourceState.update { it.copy(currentSource = source) }
         playerStore.setPlayerSource(source)
         onShowPlayerChanged?.invoke(true)
-        // 倍速是会话内记忆的，换了视频仍沿用上次设置。若当前不是 1 倍速，
-        // 开播时提示并给出一键恢复，避免用户没察觉视频被加速/减速播放。
-        val speed = _playbackState.value.playbackSpeed
-        if (speed != 1f) {
-            val speedText = speed.toString().removeSuffix(".0")
-            GlobalToaster.showWithAction(
-                message = "注意，当前为${speedText}倍速",
-                actionLabel = "恢复1倍速",
-                // 播放器相关提示走顶部，避免被底部播放控制栏遮挡
-                position = ToastPosition.Top,
-                onAction = { setPlaybackSpeed(1f) },
-            )
+        coroutineScope.launch {
+            // 冷启动后首次播放先从磁盘恢复上次使用的倍速
+            session.ensureDefaultSpeedLoaded()
+            // 倍速是会话内记忆的，换了视频仍沿用上次设置。若当前不是 1 倍速，
+            // 开播时提示并给出一键恢复，避免用户没察觉视频被加速/减速播放。
+            val speed = _playbackState.value.playbackSpeed
+            if (speed != 1f) {
+                val speedText = speed.toString().removeSuffix(".0")
+                GlobalToaster.showWithAction(
+                    message = "注意，当前为${speedText}倍速",
+                    actionLabel = "恢复1倍速",
+                    // 播放器相关提示走顶部，避免被底部播放控制栏遮挡
+                    position = ToastPosition.Top,
+                    onAction = { setPlaybackSpeed(1f) },
+                )
+            }
+            loadAndPlay(source)
+            // 检查是否默认全屏播放
+            fullscreenController.checkIsPlayerDefaultFull()
         }
-        loadAndPlay(source)
-        // 检查是否默认全屏播放
-        fullscreenController.checkIsPlayerDefaultFull()
     }
 
     /**
@@ -242,6 +247,10 @@ class PlayerDelegateImpl(
                     loadingMessage = "正在加载弹幕...",
                 )
             }
+            if (reloadSubtitle) {
+                // 新视频先清空上一视频的分段章节，等待本次章节请求返回
+                _sourceState.update { it.copy(chapters = emptyList()) }
+            }
             segmentUrls = emptyList()
             segmentDurations = emptyList()
             currentSegmentIndex = 0
@@ -254,6 +263,19 @@ class PlayerDelegateImpl(
                     _sourceState.update { it.copy(danmakuParser = parser) }
                 } catch (e: Exception) {
                     _sourceState.update { it.copy(danmakuParser = null) }
+                }
+            }
+
+            // 获取分段章节（x/player/v2 的 view_points）；源内缓存，切清晰度不重复请求
+            launch(Dispatchers.IO) {
+                val chapters = try {
+                    source.getChapters()
+                } catch (e: Exception) {
+                    emptyList()
+                }
+                // 快速切换视频时，旧请求不能把章节写进新视频的状态
+                if (_sourceState.value.currentSource === source) {
+                    _sourceState.update { it.copy(chapters = chapters) }
                 }
             }
 
@@ -601,6 +623,16 @@ class PlayerDelegateImpl(
         _playbackState.update { it.copy(playbackSpeed = speed) }
         _mediampPlayer?.let { player ->
             player.features[PlaybackSpeed]?.set(speed)
+        }
+        // 记住最近一次倍速，冷启动后恢复（对齐旧版“默认倍速”的预期）
+        coroutineScope.launch {
+            try {
+                SettingPreferences.editPreferences {
+                    it[SettingPreferences.PlayerSpeed] = speed
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
         }
     }
 

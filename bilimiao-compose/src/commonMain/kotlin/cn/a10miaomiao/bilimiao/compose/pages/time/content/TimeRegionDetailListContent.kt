@@ -106,6 +106,7 @@ private class TimeRegionDetailListContentViewModel(
                 val listData = result.filter {
                     filterStore.filterWord(it.title)
                             && filterStore.filterUpper(it.mid.toLong())
+                            && filterStore.filterDuration(NumberUtil.parseDurationSeconds(it.duration))
                 }
                 if (pageNum == 1) {
                     list.data.value = listData

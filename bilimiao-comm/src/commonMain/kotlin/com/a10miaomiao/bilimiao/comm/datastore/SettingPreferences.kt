@@ -104,6 +104,10 @@ object SettingPreferences {
     val PlayerAudioFocus = booleanPreferencesKey("player_audio_focus")
     val PlayerSubtitleShow = booleanPreferencesKey("player_subtitle_show")
     val PlayerAiSubtitleShow = booleanPreferencesKey("player_ai_subtitle_show")
+    // 播放器按钮显隐（关闭入口开关后，对应按钮不再渲染）
+    val PlayerDanmakuButtonShow = booleanPreferencesKey("player_danmaku_button_show")
+    val PlayerSubtitleButtonShow = booleanPreferencesKey("player_subtitle_button_show")
+    val PlayerGestureLockButtonShow = booleanPreferencesKey("player_gesture_lock_button_show")
     // CC 字幕字号（sp）
     val PlayerSubtitleFontSize = intPreferencesKey("player_subtitle_font_size")
     // CC 字幕距画面底部的距离（dp），仅控制器隐藏时生效（控制器显示时字幕避让到底栏上方）
@@ -125,6 +129,13 @@ object SettingPreferences {
     val PlayerFloatingHeightPx = floatPreferencesKey("player_floating_height_px")
     val PlayerFloatingOffsetXPx = floatPreferencesKey("player_floating_offset_x_px")
     val PlayerFloatingOffsetYPx = floatPreferencesKey("player_floating_offset_y_px")
+
+    /**
+     * 列表过滤
+     */
+    // 视频时长过滤（分钟，0 表示不限制）
+    val FilterDurationMinMinutes = intPreferencesKey("filter_duration_min_minutes")
+    val FilterDurationMaxMinutes = intPreferencesKey("filter_duration_max_minutes")
 
     /**
      * Download

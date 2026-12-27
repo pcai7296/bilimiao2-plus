@@ -27,6 +27,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.MediampPlayer
+import org.openani.mediamp.features.PlaybackSpeed
 import org.openani.mediamp.PlaybackState as MediampPlaybackState
 import org.openani.mediamp.source.UriMediaData
 
@@ -319,6 +320,31 @@ class PlayerSession {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
+        }
+    }
+
+    /** 是否已经从磁盘恢复过默认倍速（只在首次播放前恢复一次） */
+    private var defaultSpeedLoaded = false
+
+    /**
+     * 从磁盘恢复上次使用的播放倍速。
+     *
+     * 倍速在会话内跨视频保留；应用重新启动后需要从 `PlayerSpeed` 恢复，
+     * 否则每次冷启动都会回到 1x。只在首次打开播放器前调用一次，
+     * 避免后续用户手动调整倍速时被旧的偏好值覆盖。
+     */
+    suspend fun ensureDefaultSpeedLoaded() {
+        if (defaultSpeedLoaded) return
+        defaultSpeedLoaded = true
+        try {
+            val saved = SettingPreferences.mapPreferences {
+                it[SettingPreferences.PlayerSpeed]
+            } ?: 1f
+            if (!saved.isFinite() || saved <= 0f) return
+            playbackStateFlow.update { it.copy(playbackSpeed = saved) }
+            mediampPlayer?.features[PlaybackSpeed]?.set(saved)
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 

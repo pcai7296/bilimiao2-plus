@@ -8,6 +8,7 @@ import bilibili.community.service.dm.v1.DMGRPC
 import bilibili.community.service.dm.v1.DmViewReq
 import com.a10miaomiao.bilimiao.comm.datastore.SettingConstants
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.DashSource
+import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlayerChapter
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlayerSourceIds
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlayerSourceInfo
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.SubtitleSourceInfo
@@ -30,6 +31,8 @@ open class VideoPlayerSource(
 ): BasePlayerSource() {
 
     var pages = emptyList<PageInfo>()
+
+    override suspend fun getChapters(): List<PlayerChapter> = cachedChapters(aid)
 
     override suspend fun getPlayerUrl(quality: Int, fnval: Int): PlayerSourceInfo {
         val codecId = SettingConstants.playerDecoderToCodecId(decoder)

@@ -4,6 +4,7 @@ import cn.a10miaomiao.bilimiao.danmaku.parser.BiliDanmakuParser
 import cn.a10miaomiao.bilimiao.danmaku.parser.IDataSource
 import com.a10miaomiao.bilimiao.comm.datastore.SettingConstants
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlayerSourceIds
+import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlayerChapter
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlayerSourceInfo
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.SubtitleSourceInfo
 import com.a10miaomiao.bilimiao.comm.delegate.player.source.ResolvedSourceUrls
@@ -25,6 +26,7 @@ abstract class BasePlayerSource() : DanmakuProvider {
     abstract fun getSourceIds(): PlayerSourceIds
 
     open suspend fun getSubtitles(): List<SubtitleSourceInfo> = emptyList()
+    open suspend fun getChapters(): List<PlayerChapter> = emptyList()
     open suspend fun historyReport(progress: Long) {}
 
     open fun next(): BasePlayerSource? = null
@@ -74,5 +76,30 @@ abstract class BasePlayerSource() : DanmakuProvider {
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** 分段章节在单个播放源内缓存，切换清晰度/重播时不重复请求 */
+    private var chaptersCache: List<PlayerChapter>? = null
+
+    protected suspend fun cachedChapters(aid: String): List<PlayerChapter> {
+        chaptersCache?.let { return it }
+        val chapters = try {
+            BiliApiService.playerAPI.getPlayerViewPoints(aid, id)
+                .filter { it.type == 2 && it.to > it.from && it.content.isNotBlank() }
+                .sortedBy { it.from }
+                .map {
+                    PlayerChapter(
+                        title = it.content,
+                        fromSeconds = it.from,
+                        toSeconds = it.to,
+                    )
+                }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            // 请求失败不写缓存，切清晰度/重播时还能重试
+            return emptyList()
+        }
+        chaptersCache = chapters
+        return chapters
     }
 }

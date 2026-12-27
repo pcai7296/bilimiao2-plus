@@ -75,7 +75,6 @@ import kotlinx.coroutines.flow.flowOf
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.gesture.SwipeSeekerConfig
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.gesture.isVerticalDragCancelled
 import org.openani.mediamp.MediampPlayer
-import org.openani.mediamp.metadata.Chapter
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -92,6 +91,18 @@ const val TAG_PROGRESS_SLIDER = "ProgressSlider"
  */
 data class MediaCacheProgressInfo(
     val cachedRatio: Float = 0f,
+)
+
+/**
+ * 进度条上的一段章节。
+ *
+ * 不复用 mediamp 的 Chapter：它的构造函数是 mediamp 内部 API，项目自己的章节数据
+ * 用这个简单的数据类承载即可。
+ */
+data class ProgressChapter(
+    val name: String,
+    val durationMillis: Long,
+    val offsetMillis: Long,
 )
 
 /**
@@ -116,7 +127,7 @@ internal fun MediaCacheProgressInfo?.isPositionCached(ratio: Float): Boolean {
 class PlayerProgressSliderState(
     currentPositionMillis: () -> Long,
     totalDurationMillis: () -> Long,
-    chapters: () -> List<Chapter>,
+    chapters: () -> List<ProgressChapter>,
     /**
      * 当用户正在拖动进度条时触发. 每有一个 change 都会调用.
      */
@@ -179,7 +190,7 @@ class PlayerProgressSliderState(
 private class Data(
     val currentPosition: Long,
     val mediaProperties: org.openani.mediamp.metadata.MediaProperties?,
-    val chapters: List<Chapter>,
+    val chapters: List<ProgressChapter>,
 ) {
     @Stable
     companion object {
@@ -196,7 +207,7 @@ private class Data(
 @Composable
 fun rememberMediaProgressSliderState(
     player: MediampPlayer,
-    chaptersFlow: Flow<List<Chapter>> = flowOf(emptyList()),
+    chaptersFlow: Flow<List<ProgressChapter>> = flowOf(emptyList()),
     onPreview: (positionMillis: Long) -> Unit,
     onPreviewFinished: (positionMillis: Long) -> Unit,
 ): PlayerProgressSliderState {

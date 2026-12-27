@@ -92,6 +92,25 @@ object NumberUtil {
         return "$min:$s"
     }
 
+    /**
+     * 把接口里的时长文本解析为秒。
+     *
+     * 兼容纯数字秒数、"mm:ss" 和 "hh:mm:ss"；无法解析时返回 null。
+     */
+    fun parseDurationSeconds(text: String): Long? {
+        val value = text.trim()
+        if (value.isEmpty()) return null
+        value.toLongOrNull()?.let { return it }
+        val parts = value.split(':')
+        if (parts.size !in 2..3) return null
+        val numbers = parts.map { it.trim().toLongOrNull() ?: return null }
+        return when (numbers.size) {
+            2 -> numbers[0] * 60 + numbers[1]
+            3 -> numbers[0] * 3600 + numbers[1] * 60 + numbers[2]
+            else -> null
+        }
+    }
+
     fun converCTime(ctime: Long?): String {
         if (ctime == null) {
             return ""

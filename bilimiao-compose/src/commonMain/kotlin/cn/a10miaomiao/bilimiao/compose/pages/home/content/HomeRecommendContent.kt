@@ -53,6 +53,7 @@ import com.a10miaomiao.bilimiao.comm.network.BiliApiService
 import com.a10miaomiao.bilimiao.comm.network.BiliGRPCHttp
 import com.a10miaomiao.bilimiao.comm.network.MiaoHttp.Companion.json
 import com.a10miaomiao.bilimiao.comm.store.FilterStore
+import com.a10miaomiao.bilimiao.comm.utils.NumberUtil
 import com.a10miaomiao.bilimiao.comm.utils.UrlUtil
 import coil3.compose.AsyncImage
 import com.a10miaomiao.bilimiao.comm.toast.GlobalToaster
@@ -106,11 +107,14 @@ private class HomeRecommendContentViewModel(
             if (res.isSuccess) {
                 val itemsList = res.requireData().items
                 val filterList = itemsList.filter {
+                    val durationSeconds = it.player_args?.duration?.takeIf { duration -> duration > 0 }
+                        ?: NumberUtil.parseDurationSeconds(it.cover_right_text.orEmpty())
                     (it.goto?.isNotEmpty() ?: false)
                             && filterStore.filterWord(it.title)
                             && it.args != null
                             && it.args!!.up_id != null
                             && filterStore.filterUpper(it.args!!.up_id!!)
+                            && filterStore.filterDuration(durationSeconds)
                 }
                 val newList = if (idx == 0L) mutableListOf()
                 else list.data.value.toMutableList()

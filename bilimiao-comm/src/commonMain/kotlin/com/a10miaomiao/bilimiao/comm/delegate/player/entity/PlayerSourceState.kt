@@ -28,4 +28,6 @@ data class PlayerSourceState(
     val currentSubtitle: SubtitleSourceInfo? = null,
     /** 当前选中字幕的内容（毫秒时间轴，随字幕源加载/切换更新，空表示暂无内容） */
     val subtitleItems: List<SubtitleItem> = emptyList(),
+    /** 分段章节（x/player/v2 的 view_points，空表示视频没有章节或尚未加载） */
+    val chapters: List<PlayerChapter> = emptyList(),
 )

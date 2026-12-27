@@ -469,6 +469,43 @@ private fun VideoSettingPageContent(
 //            )
 
             preferenceCategory(
+                key = "buttons",
+                title = {
+                    Text("播放器按钮")
+                }
+            )
+            switchPreference(
+                key = SettingPreferences.PlayerDanmakuButtonShow.name,
+                title = {
+                    Text("显示弹幕按钮")
+                },
+                summary = {
+                    Text("关闭后底部弹幕开关不再显示，弹幕仍可在弹幕设置中控制")
+                },
+                defaultValue = true,
+            )
+            switchPreference(
+                key = SettingPreferences.PlayerSubtitleButtonShow.name,
+                title = {
+                    Text("显示字幕入口")
+                },
+                summary = {
+                    Text("关闭后播放器内不再显示字幕选择入口，可通过这里重新开启")
+                },
+                defaultValue = true,
+            )
+            switchPreference(
+                key = SettingPreferences.PlayerGestureLockButtonShow.name,
+                title = {
+                    Text("显示手势锁定按钮")
+                },
+                summary = {
+                    Text("关闭后播放器两侧不再显示防误触锁定按钮")
+                },
+                defaultValue = true,
+            )
+
+            preferenceCategory(
                 key = "subtitle",
                 title = {
                     Text("字幕设置")
@@ -494,7 +531,7 @@ private fun VideoSettingPageContent(
                     Text("AI字幕显示")
                 },
                 summary = {
-                    Text("此AI字幕是指UP主手动生成的AI字幕，并非每个视频都有")
+                    Text("此AI字幕指UP主手动生成的AI字幕；关闭后不自动选择，字幕菜单也不显示 AI 字幕条目")
                 },
                 defaultValue = false,
             )

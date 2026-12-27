@@ -50,6 +50,7 @@ import cn.a10miaomiao.bilimiao.compose.components.list.SwipeToRefresh
 import cn.a10miaomiao.bilimiao.compose.pages.search.components.MoreConditionsDialog
 import cn.a10miaomiao.bilimiao.compose.pages.search.components.MoreConditionsDialogState
 import cn.a10miaomiao.bilimiao.compose.pages.search.components.SearchItemCard
+import com.a10miaomiao.bilimiao.comm.utils.NumberUtil
 import com.a10miaomiao.bilimiao.comm.mypage.MenuActions
 import com.a10miaomiao.bilimiao.comm.mypage.MenuItemPropInfo
 import com.a10miaomiao.bilimiao.comm.mypage.MenuKeys
@@ -133,6 +134,7 @@ private class SearchAllContentViewModel(
                 cardItem is CardItem.Av
                         && filterStore.filterWord(plainText(cardItem.value.title))
                         && filterStore.filterUpper(cardItem.value.mid)
+                        && filterStore.filterDuration(NumberUtil.parseDurationSeconds(cardItem.value.duration))
             }
             _next = result.pagination?.next ?: ""
             list.finished.value = result.item.isEmpty() || _next.isBlank()

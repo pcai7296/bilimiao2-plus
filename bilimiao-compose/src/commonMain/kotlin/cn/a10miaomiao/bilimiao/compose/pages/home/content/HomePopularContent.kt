@@ -110,11 +110,14 @@ private class HomePopularContentViewModel(
                 (it.item as? Card.Item.SmallCoverV5)?.value
             }.filter {
                 val base = it.base
+                val durationSeconds = base?.playerArgs?.duration?.takeIf { duration -> duration > 0 }
+                    ?: NumberUtil.parseDurationSeconds(it.coverRightText1)
 //                val upper = it?.up.id
                 (base != null // && upper != null
                         && base.cardGoto == "av"
                         && filterStore.filterWord(base.title)
-                        && filterStore.filterUpperName(it.rightDesc1))
+                        && filterStore.filterUpperName(it.rightDesc1)
+                        && filterStore.filterDuration(durationSeconds))
             }
             val topItems = result.config?.topItems
             if (topItems != null) {

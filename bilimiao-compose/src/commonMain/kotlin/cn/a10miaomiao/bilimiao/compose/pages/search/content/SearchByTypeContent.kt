@@ -42,6 +42,7 @@ import cn.a10miaomiao.bilimiao.compose.common.toPaddingValues
 import cn.a10miaomiao.bilimiao.compose.components.list.ListStateBox
 import cn.a10miaomiao.bilimiao.compose.components.list.SwipeToRefresh
 import cn.a10miaomiao.bilimiao.compose.pages.search.components.SearchItemCard
+import com.a10miaomiao.bilimiao.comm.utils.NumberUtil
 import com.a10miaomiao.bilimiao.comm.mypage.MenuActions
 import com.a10miaomiao.bilimiao.comm.mypage.MenuItemPropInfo
 import com.a10miaomiao.bilimiao.comm.mypage.MenuKeys
@@ -119,6 +120,9 @@ private class SearchByTypeContentViewModel(
                 when (cardItem) {
                     is CardItem.Av -> filterStore.filterWord(plainText(cardItem.value.title))
                             && filterStore.filterUpper(cardItem.value.mid)
+                            && filterStore.filterDuration(
+                                NumberUtil.parseDurationSeconds(cardItem.value.duration)
+                            )
                     is CardItem.Bangumi -> filterStore.filterWord(plainText(cardItem.value.title))
                     is CardItem.Author -> filterStore.filterWord(plainText(cardItem.value.title))
                             && filterStore.filterUpper(item.param.toLongOrNull() ?: 0L)
@@ -324,4 +328,3 @@ internal fun SearchByTypeContent(
     }
 
 }
-

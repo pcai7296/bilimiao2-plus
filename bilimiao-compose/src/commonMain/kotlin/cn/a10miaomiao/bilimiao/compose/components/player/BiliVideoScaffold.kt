@@ -89,6 +89,7 @@ import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.progress.Me
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.progress.PlayerControllerBar
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.progress.PlayerControllerDefaults
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.progress.PlayerProgressSliderState
+import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.progress.ProgressChapter
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.progress.formatSpeedNumber
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.progress.fullscreenMenuOptions
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.progress.rememberSmoothedProgressState
@@ -220,6 +221,27 @@ fun BiliVideoScaffold(
     val subtitleList = sourceState.subtitleList
     val currentSubtitle = sourceState.currentSubtitle
     val subtitleItems = sourceState.subtitleItems
+    // 播放器按钮显隐与字幕入口配置：设置变化后立即生效
+    val showDanmakuButton by remember(appDataStore) {
+        appDataStore.data.map { it[SettingPreferences.PlayerDanmakuButtonShow] ?: true }
+    }.collectAsState(initial = true)
+    val showSubtitleButton by remember(appDataStore) {
+        appDataStore.data.map { it[SettingPreferences.PlayerSubtitleButtonShow] ?: true }
+    }.collectAsState(initial = true)
+    val showGestureLockButton by remember(appDataStore) {
+        appDataStore.data.map { it[SettingPreferences.PlayerGestureLockButtonShow] ?: true }
+    }.collectAsState(initial = true)
+    val showAiSubtitle by remember(appDataStore) {
+        appDataStore.data.map { it[SettingPreferences.PlayerAiSubtitleShow] ?: false }
+    }.collectAsState(initial = false)
+    // AI 字幕开关关闭时，字幕菜单里也不展示 AI 字幕条目，避免误选
+    val visibleSubtitleList = remember(subtitleList, showAiSubtitle) {
+        if (showAiSubtitle) {
+            subtitleList
+        } else {
+            subtitleList.filter { it.ai_status == 0 }
+        }
+    }
 
     // 播放器控制依赖的服务（通过 Kodein 注入）
     val userStore: UserStore by rememberInstance()
@@ -317,8 +339,8 @@ fun BiliVideoScaffold(
                 }
             )
         }
-        val subtitleOptions = listOf<SubtitleSourceInfo?>(null) + subtitleList
-        if (subtitleOptions.size > 1) {
+        val subtitleOptions = listOf<SubtitleSourceInfo?>(null) + visibleSubtitleList
+        if (showSubtitleButton && subtitleOptions.size > 1) {
             add(
                 PlayerMenuSubMenu(
                     title = "字幕",
@@ -469,6 +491,12 @@ fun BiliVideoScaffold(
     // 「更多」菜单（含二级菜单）展开期间同样需要保持常显
     val moreMenuAlwaysOnRequester = rememberAlwaysOnRequester(controllerState, "moreMenu")
     val isLocked = playerState.gestureLocked
+    // 关闭锁定按钮时强制解除锁定，避免已锁定时找不到解锁入口
+    LaunchedEffect(showGestureLockButton) {
+        if (!showGestureLockButton && playerState.gestureLocked) {
+            playerState.setGestureLocked(false)
+        }
+    }
     // 播放器销毁时重置锁屏状态，避免下次打开仍处于锁定状态
     DisposableEffect(playerState) {
         onDispose {
@@ -546,11 +574,22 @@ fun BiliVideoScaffold(
         // duration 为低频合并状态（普通 val），remember(player) 闭包会捕获创建时的值快照，
         // 用 rememberUpdatedState 保持闭包读取最新值（进度条总时长）
         val currentDuration by rememberUpdatedState(duration)
+        // 分段章节随章节请求返回后更新；同样用 rememberUpdatedState 防止进度条重建前的闭包读到旧值
+        val chapterList = remember(sourceState.chapters) {
+            sourceState.chapters.map {
+                ProgressChapter(
+                    name = it.title,
+                    durationMillis = it.durationMillis,
+                    offsetMillis = it.startMillis,
+                )
+            }
+        }
+        val currentChapters by rememberUpdatedState(chapterList)
         val progressSliderState = remember(player) {
             PlayerProgressSliderState(
                 currentPositionMillis = { currentPosition },
                 totalDurationMillis = { currentDuration },
-                chapters = { emptyList() },
+                chapters = { currentChapters },
                 onPreview = { pos -> playerDelegate.seekTo(pos) },
                 onPreviewFinished = { pos -> playerDelegate.seekTo(pos) },
             )
@@ -907,10 +946,12 @@ fun BiliVideoScaffold(
                                 if (isPlaying) playerDelegate.pause() else playerDelegate.resume()
                             },
                         )
-                        PlayerControllerDefaults.DanmakuIcon(
-                            danmakuEnabled = danmakuVisible,
-                            onClick = { playerDelegate.toggleDanmaku() },
-                        )
+                        if (showDanmakuButton) {
+                            PlayerControllerDefaults.DanmakuIcon(
+                                danmakuEnabled = danmakuVisible,
+                                onClick = { playerDelegate.toggleDanmaku() },
+                            )
+                        }
                     },
                     progressIndicator = {
                         MediaProgressIndicatorText(progressSliderState)
@@ -945,17 +986,19 @@ fun BiliVideoScaffold(
                                 onValueChange = { quality -> playerDelegate.changeQuality(quality) },
                                 isOptionEnabled = { accept -> isQualityEnabled(accept) },
                             )
-                            // 倍速菜单
+                            // CC 字幕选择（无可用字幕时自动隐藏）
+                            if (showSubtitleButton) {
+                                PlayerControllerDefaults.SubtitleSwitcher(
+                                    currentSubtitle = currentSubtitle,
+                                    options = listOf<SubtitleSourceInfo?>(null) + visibleSubtitleList,
+                                    onValueChange = { subtitle -> playerDelegate.setSubtitle(subtitle) },
+                                )
+                            }
+                            // 倍速菜单放在字幕之后，保证始终紧挨全屏按钮，不因字幕按钮显隐而左右跳动
                             PlayerControllerDefaults.SpeedSelector(
                                 currentSpeed = playbackSpeed,
                                 options = speedOptions,
                                 onValueChange = { speed -> playerDelegate.setPlaybackSpeed(speed) },
-                            )
-                            // CC 字幕选择（无可用字幕时自动隐藏）
-                            PlayerControllerDefaults.SubtitleSwitcher(
-                                currentSubtitle = currentSubtitle,
-                                options = listOf<SubtitleSourceInfo?>(null) + subtitleList,
-                                onValueChange = { subtitle -> playerDelegate.setSubtitle(subtitle) },
                             )
                         }
                         // 全屏按钮（长按弹出全屏方式菜单，对照旧版长按全屏按钮：
@@ -1034,7 +1077,7 @@ fun BiliVideoScaffold(
             },
             gestureLock = {
                 // 画中画窗口内不显示手势锁定按钮（锁定的其它控制器本就不显示）
-                if (!inPictureInPicture) {
+                if (!inPictureInPicture && showGestureLockButton) {
                     cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.gesture.GestureLock(
                         isLocked = isLocked,
                         onClick = { playerState.setGestureLocked(!isLocked) },

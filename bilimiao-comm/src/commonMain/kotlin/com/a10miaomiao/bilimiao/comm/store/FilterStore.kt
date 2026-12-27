@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import bilibili.app.view.v1.ViewGRPC
 import bilibili.app.view.v1.ViewReq
+import com.a10miaomiao.bilimiao.comm.datastore.SettingPreferences
+import com.a10miaomiao.bilimiao.comm.datastore.appDataStore
 import com.a10miaomiao.bilimiao.comm.db.FilterImportPreview
 import com.a10miaomiao.bilimiao.comm.db.FilterMergeResult
 import com.a10miaomiao.bilimiao.comm.db.createFilterDatabase
@@ -19,6 +21,7 @@ import com.a10miaomiao.bilimiao.comm.toast.GlobalToaster
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.kodein.di.DI
@@ -30,7 +33,9 @@ class FilterStore(override val di: DI) :
     data class State (
         var filterWordList: MutableList<String> = mutableListOf(),
         var filterUpperList: MutableList<FilterUpperEntity> = mutableListOf(),
-        var filterTagList: MutableList<String> = mutableListOf()
+        var filterTagList: MutableList<String> = mutableListOf(),
+        var filterDurationMinMinutes: Int = 0,
+        var filterDurationMaxMinutes: Int = 0,
     )
 
     override val stateFlow = MutableStateFlow(State())
@@ -52,13 +57,29 @@ class FilterStore(override val di: DI) :
                 val words = filterWordDao.queryAll().map { it.keyword }.toMutableList()
                 val uppers = filterUpperDao.queryAll().toMutableList()
                 val tags = filterTagDao.queryAll().map { it.name }.toMutableList()
-                setState {
-                    filterWordList = words
-                    filterUpperList = uppers
-                    filterTagList = tags
+                // 用原子更新，避免与时长过滤的 DataStore 订阅同时写入时互相覆盖
+                stateFlow.update {
+                    it.copy(
+                        filterWordList = words,
+                        filterUpperList = uppers,
+                        filterTagList = tags,
+                    )
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
+            }
+        }
+        // 时长过滤使用 DataStore 保存，修改后立即对所有列表生效
+        viewModelScope.launch(Dispatchers.IO) {
+            appDataStore.data.collect { preferences ->
+                stateFlow.update {
+                    it.copy(
+                        filterDurationMinMinutes =
+                            preferences[SettingPreferences.FilterDurationMinMinutes] ?: 0,
+                        filterDurationMaxMinutes =
+                            preferences[SettingPreferences.FilterDurationMaxMinutes] ?: 0,
+                    )
+                }
             }
         }
     }
@@ -97,6 +118,22 @@ class FilterStore(override val di: DI) :
         }
         return true
     }
+
+    /**
+     * 视频时长过滤：时长未知（null 或 <= 0）时放行；
+     * 上下限为 0 表示该项不限制。
+     */
+    fun filterDuration(durationSeconds: Long?): Boolean {
+        if (durationSeconds == null || durationSeconds <= 0L) return true
+        val minSeconds = state.filterDurationMinMinutes.coerceAtLeast(0) * 60L
+        val maxSeconds = state.filterDurationMaxMinutes.coerceAtLeast(0) * 60L
+        if (minSeconds > 0 && durationSeconds < minSeconds) return false
+        if (maxSeconds > 0 && durationSeconds > maxSeconds) return false
+        return true
+    }
+
+    fun filterDuration(durationSeconds: Int?): Boolean =
+        filterDuration(durationSeconds?.toLong())
 
     fun addWord(keyword: String) {
         runBlocking { filterWordDao.insert(com.a10miaomiao.bilimiao.comm.db.entity.FilterWordEntity(keyword = keyword)) }

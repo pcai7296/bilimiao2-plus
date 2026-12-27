@@ -80,7 +80,9 @@ private class RankListContentViewModel(
                 }
             }.awaitCall()
             val items = result.items.filter {
-                filterStore.filterWord(it.title) && filterStore.filterUpper(it.mid)
+                filterStore.filterWord(it.title)
+                    && filterStore.filterUpper(it.mid)
+                    && filterStore.filterDuration(it.duration)
             }
             if (pageNum == 1) {
                 list.data.value = items

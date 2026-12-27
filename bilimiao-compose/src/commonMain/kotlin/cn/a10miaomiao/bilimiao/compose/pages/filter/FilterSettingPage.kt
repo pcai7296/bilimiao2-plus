@@ -44,6 +44,7 @@ import cn.a10miaomiao.bilimiao.compose.common.platform.rememberTextFilePicker
 import cn.a10miaomiao.bilimiao.compose.pages.filter.content.FilterTagListContent
 import cn.a10miaomiao.bilimiao.compose.pages.filter.content.FilterUpperListContent
 import cn.a10miaomiao.bilimiao.compose.pages.filter.content.FilterWordListContent
+import cn.a10miaomiao.bilimiao.compose.pages.filter.content.FilterDurationContent
 import com.a10miaomiao.bilimiao.comm.db.FilterImportPreview
 import com.a10miaomiao.bilimiao.comm.db.FilterMergeResult
 import com.a10miaomiao.bilimiao.comm.entity.filter.FilterBackupInfo
@@ -210,7 +211,7 @@ private fun FilterSettingPageContent(
     )
 
     val windowInsets = localContentInsets()
-    val pagerState = rememberPagerState(pageCount = { 3 })
+    val pagerState = rememberPagerState(pageCount = { 4 })
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -228,7 +229,7 @@ private fun FilterSettingPageContent(
             Tab(
                 text = {
                     Text(
-                        text = "屏蔽关键字",
+                        text = "关键字",
                         color = if (0 == pagerState.currentPage) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -247,7 +248,7 @@ private fun FilterSettingPageContent(
             Tab(
                 text = {
                     Text(
-                        text = "屏蔽UP主",
+                        text = "UP主",
                         color = if (1 == pagerState.currentPage) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -266,7 +267,7 @@ private fun FilterSettingPageContent(
             Tab(
                 text = {
                     Text(
-                        text = "屏蔽标签",
+                        text = "标签",
                         color = if (2 == pagerState.currentPage) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -278,6 +279,25 @@ private fun FilterSettingPageContent(
                 onClick = {
                     scope.launch {
                         pagerState.animateScrollToPage(2)
+                    }
+                },
+            )
+
+            Tab(
+                text = {
+                    Text(
+                        text = "时长",
+                        color = if (3 == pagerState.currentPage) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onBackground
+                        }
+                    )
+                },
+                selected = pagerState.currentPage == 3,
+                onClick = {
+                    scope.launch {
+                        pagerState.animateScrollToPage(3)
                     }
                 },
             )
@@ -301,6 +321,9 @@ private fun FilterSettingPageContent(
                 }
                 2 -> {
                     FilterTagListContent()
+                }
+                3 -> {
+                    FilterDurationContent()
                 }
             }
         }

@@ -2,6 +2,8 @@ package com.a10miaomiao.bilimiao.comm.apis
 
 import com.a10miaomiao.bilimiao.comm.entity.ResponseData
 import com.a10miaomiao.bilimiao.comm.entity.ResultInfo
+import com.a10miaomiao.bilimiao.comm.entity.player.PlayerViewPoint
+import com.a10miaomiao.bilimiao.comm.entity.player.PlayerViewPointsData
 import com.a10miaomiao.bilimiao.comm.exception.AreaLimitException
 import com.a10miaomiao.bilimiao.comm.network.ApiHelper
 import com.a10miaomiao.bilimiao.comm.network.BiliApiService
@@ -46,6 +48,22 @@ class PlayerAPI {
             "ep_id" to epId,
             "season_id" to seasonId,
         )
+    }
+
+    /**
+     * 获取视频分段章节（x/player/v2 响应里的 data.view_points）。
+     */
+    suspend fun getPlayerViewPoints(
+        aid: String,
+        cid: String,
+    ): List<PlayerViewPoint> {
+        val res = getPlayerV2Info(aid, cid)
+            .awaitCall()
+            .json<ResponseData<PlayerViewPointsData>>()
+        if (!res.isSuccess) {
+            throw Exception(res.message)
+        }
+        return res.requireData().view_points
     }
 
     /**

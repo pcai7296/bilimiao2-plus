@@ -93,8 +93,8 @@ object SettingConstants {
     const val PLAYER_SMART_SOURCE_BEFORE_PLAY = 2
     const val PLAYER_SMART_SOURCE_DEFAULT = PLAYER_SMART_SOURCE_BACKGROUND
 
-    // 倍速值集合
-    val PLAYER_SPEED_SETS = setOf("0.5", "1.0", "2.0")
+    // 倍速值集合（0.75 档位照顾慢速讲解/外语视频的常用场景）
+    val PLAYER_SPEED_SETS = setOf("0.5", "0.75", "1.0", "2.0")
 
     // 播放器定时关闭默认值(秒)，0表示关闭
     const val PLAYER_AUTO_STOP_DURATION_DEFAULT = 0
