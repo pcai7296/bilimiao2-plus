@@ -3,7 +3,10 @@ package cn.a10miaomiao.bilimiao.compose.pages.download
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material3.*
@@ -17,6 +20,9 @@ import androidx.lifecycle.viewModelScope
 import cn.a10miaomiao.bilimiao.compose.base.ComposePage
 import cn.a10miaomiao.bilimiao.compose.common.diViewModel
 import cn.a10miaomiao.bilimiao.compose.common.download.DownloadManager
+import cn.a10miaomiao.bilimiao.compose.common.download.OfflineWatchProgress
+import cn.a10miaomiao.bilimiao.compose.common.download.OfflineWatchProgressStore
+import cn.a10miaomiao.bilimiao.compose.common.download.OfflineWatchStatus
 import cn.a10miaomiao.bilimiao.compose.common.download.entry.BiliDownloadEntryAndPathInfo
 import cn.a10miaomiao.bilimiao.compose.common.download.entry.CurrentDownloadInfo
 import cn.a10miaomiao.bilimiao.compose.common.localContentInsets
@@ -35,6 +41,53 @@ import kotlinx.serialization.Serializable
 import org.kodein.di.DI
 import org.kodein.di.DIAware
 import org.kodein.di.instance
+
+/**
+ * 按 (类型, id) 聚合下载条目为合集卡片。
+ *
+ * 先聚合全部条目再排序，避免同一合集的分P在下载列表中不相邻时被拆成多张卡片。
+ * 离线列表与离线统计页共用这一份聚合逻辑，保证数量、时长口径一致。
+ */
+internal fun buildDownloadGroups(
+    list: List<BiliDownloadEntryAndPathInfo>,
+): List<DownloadInfo> {
+    val groupMap = LinkedHashMap<Pair<DownloadType, Long>, MutableList<BiliDownloadEntryAndPathInfo>>()
+    list.forEach { entryInfo ->
+        val item = entryInfo.toDownloadItemInfo()
+        val key = item.type to item.id
+        groupMap.getOrPut(key) { mutableListOf() }.add(entryInfo)
+    }
+
+    return groupMap.values.mapNotNull { entries ->
+        if (entries.isEmpty()) return@mapNotNull null
+        val firstEntry = entries[0]
+        val items = entries
+            .map { it.toDownloadItemInfo() }
+            .sortedWith(downloadItemComparator)
+            .toMutableList()
+        val firstItem = items[0]
+        val totalBytes = items.sumOf { it.total_bytes }
+        val downloadedBytes = items.sumOf { it.downloaded_bytes }
+        val isCompleted = items.all { it.is_completed }
+        val latestUpdate = items.maxOfOrNull { it.time_update_stamp } ?: 0L
+        DownloadInfo(
+            dir_path = firstEntry.pageDirPath,
+            media_type = firstEntry.entry.media_type,
+            has_dash_audio = firstEntry.entry.has_dash_audio,
+            is_completed = isCompleted,
+            total_bytes = totalBytes,
+            downloaded_bytes = downloadedBytes,
+            title = firstEntry.entry.title,
+            cover = firstEntry.entry.cover,
+            cid = firstItem.cid,
+            id = firstItem.id,
+            type = firstItem.type,
+            items = items,
+            time_update_stamp = latestUpdate,
+            bvid = firstEntry.entry.bvid,
+        )
+    }.sortedByDescending { it.time_update_stamp }
+}
 
 @Serializable
 class DownloadListPage : ComposePage {
@@ -66,6 +119,8 @@ internal class DownloadListPageViewModel(
         get() = downloadManager.downloadListFlow
     val downloadStates: StateFlow<Map<Long, CurrentDownloadInfo>>
         get() = downloadManager.downloadStates
+    val offlineProgress: StateFlow<Map<String, OfflineWatchProgress>>
+        get() = OfflineWatchProgressStore.progress
     val isReady: StateFlow<Boolean>
         get() = downloadManager.isReady
     private val _status = MutableStateFlow(0)
@@ -89,51 +144,23 @@ internal class DownloadListPageViewModel(
      */
     fun groupDownloadList(
         list: List<BiliDownloadEntryAndPathInfo>,
-    ): List<DownloadInfo> {
-        val groupMap = LinkedHashMap<Pair<DownloadType, Long>, MutableList<BiliDownloadEntryAndPathInfo>>()
-        list.forEach { entryInfo ->
-            val item = entryInfo.toDownloadItemInfo()
-            val key = item.type to item.id
-            groupMap.getOrPut(key) { mutableListOf() }.add(entryInfo)
-        }
-
-        return groupMap.values.mapNotNull { entries ->
-            if (entries.isEmpty()) return@mapNotNull null
-            val firstEntry = entries[0]
-            val items = entries
-                .map { it.toDownloadItemInfo() }
-                .sortedWith(downloadItemComparator)
-                .toMutableList()
-            val firstItem = items[0]
-            val totalBytes = items.sumOf { it.total_bytes }
-            val downloadedBytes = items.sumOf { it.downloaded_bytes }
-            val isCompleted = items.all { it.is_completed }
-            val latestUpdate = items.maxOfOrNull { it.time_update_stamp } ?: 0L
-            DownloadInfo(
-                dir_path = firstEntry.pageDirPath,
-                media_type = firstEntry.entry.media_type,
-                has_dash_audio = firstEntry.entry.has_dash_audio,
-                is_completed = isCompleted,
-                total_bytes = totalBytes,
-                downloaded_bytes = downloadedBytes,
-                title = firstEntry.entry.title,
-                cover = firstEntry.entry.cover,
-                cid = firstItem.cid,
-                id = firstItem.id,
-                type = firstItem.type,
-                items = items,
-                time_update_stamp = latestUpdate,
-                bvid = firstEntry.entry.bvid,
-            )
-        }.sortedByDescending { it.time_update_stamp }
-    }
+    ): List<DownloadInfo> = buildDownloadGroups(list)
 
     fun filterGroupedList(
         grouped: List<DownloadInfo>,
         status: Int,
+        progress: Map<String, OfflineWatchProgress>,
     ): List<DownloadInfo> = when (status) {
         1 -> grouped.filter { !it.is_completed }
-        2 -> grouped.filter { it.is_completed }
+        2 -> grouped.filter {
+            it.is_completed && it.watchInfo(progress).status == OfflineWatchStatus.UNWATCHED
+        }
+        3 -> grouped.filter {
+            it.is_completed && it.watchInfo(progress).status == OfflineWatchStatus.WATCHING
+        }
+        4 -> grouped.filter {
+            it.is_completed && it.watchInfo(progress).status == OfflineWatchStatus.FINISHED
+        }
         else -> grouped
     }
 
@@ -158,10 +185,15 @@ internal class DownloadListPageViewModel(
     }
 
     fun deleteGroup(info: DownloadInfo) {
+        OfflineWatchProgressStore.remove(info.items.map { it.dir_path })
         info.items.forEach { item ->
             downloadManager.deleteDownload(info.dir_path, item.dir_path)
         }
         GlobalToaster.show("已删除：${info.title}")
+    }
+
+    fun openStatisticsPage() {
+        pageNavigation.navigate(DownloadStatisticsPage())
     }
 
     fun pauseAll() {
@@ -200,6 +232,11 @@ internal fun DownloadListPageContent(
                     iconVector = Icons.Default.Lightbulb
                     title = "提示"
                 }
+                myItem {
+                    key = 1
+                    iconVector = Icons.Default.BarChart
+                    title = "统计"
+                }
             }
         }
     )
@@ -208,14 +245,29 @@ internal fun DownloadListPageContent(
     val status by viewModel.status.collectAsState()
     val downloadList by viewModel.downloadList.collectAsState()
     val downloadStates by viewModel.downloadStates.collectAsState()
+    val offlineProgress by viewModel.offlineProgress.collectAsState()
     val groupedList = remember(downloadList) {
         viewModel.groupDownloadList(downloadList)
     }
-    val list = remember(groupedList, status) {
-        viewModel.filterGroupedList(groupedList, status)
+    val list = remember(groupedList, status, offlineProgress) {
+        viewModel.filterGroupedList(groupedList, status, offlineProgress)
     }
     val downloadingCount = remember(groupedList) { groupedList.count { !it.is_completed } }
-    val completedCount = remember(groupedList) { groupedList.count { it.is_completed } }
+    val unwatchedCount = remember(groupedList, offlineProgress) {
+        groupedList.count {
+            it.is_completed && it.watchInfo(offlineProgress).status == OfflineWatchStatus.UNWATCHED
+        }
+    }
+    val watchingCount = remember(groupedList, offlineProgress) {
+        groupedList.count {
+            it.is_completed && it.watchInfo(offlineProgress).status == OfflineWatchStatus.WATCHING
+        }
+    }
+    val finishedCount = remember(groupedList, offlineProgress) {
+        groupedList.count {
+            it.is_completed && it.watchInfo(offlineProgress).status == OfflineWatchStatus.FINISHED
+        }
+    }
     val totalSizeText = remember(groupedList) {
         formatFileSize(groupedList.sumOf { it.total_bytes })
     }
@@ -234,6 +286,7 @@ internal fun DownloadListPageContent(
         onMenuItemClick = { menuItem ->
             when (menuItem.key) {
                 0 -> showHelpDialog = true
+                1 -> viewModel.openStatisticsPage()
             }
         }
     )
@@ -317,36 +370,52 @@ internal fun DownloadListPageContent(
             Spacer(modifier = Modifier.height(windowInsets.topDp.dp))
         }
         item(key = "filter_bar") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = status == 0,
-                    onClick = { viewModel.setStatus(0) },
-                    label = { Text(text = "全部 (${groupedList.size})") }
-                )
-                FilterChip(
-                    selected = status == 1,
-                    onClick = { viewModel.setStatus(1) },
-                    label = { Text(text = "下载中 ($downloadingCount)") }
-                )
-                FilterChip(
-                    selected = status == 2,
-                    onClick = { viewModel.setStatus(2) },
-                    label = { Text(text = "已完成 ($completedCount)") }
-                )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = status == 0,
+                        onClick = { viewModel.setStatus(0) },
+                        label = { Text(text = "全部 (${groupedList.size})") }
+                    )
+                    FilterChip(
+                        selected = status == 1,
+                        onClick = { viewModel.setStatus(1) },
+                        label = { Text(text = "下载中 ($downloadingCount)") }
+                    )
+                    FilterChip(
+                        selected = status == 2,
+                        onClick = { viewModel.setStatus(2) },
+                        label = { Text(text = "未观看 ($unwatchedCount)") }
+                    )
+                    FilterChip(
+                        selected = status == 3,
+                        onClick = { viewModel.setStatus(3) },
+                        label = { Text(text = "正在看 ($watchingCount)") }
+                    )
+                    FilterChip(
+                        selected = status == 4,
+                        onClick = { viewModel.setStatus(4) },
+                        label = { Text(text = "看完 ($finishedCount)") }
+                    )
+                }
                 if (totalSizeText.isNotBlank()) {
-                    Spacer(modifier = Modifier.weight(1f))
                     Text(
                         text = totalSizeText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
                     )
                 }
             }
@@ -404,7 +473,9 @@ internal fun DownloadListPageContent(
                         Text(
                             text = when (status) {
                                 1 -> "没有正在下载的任务"
-                                2 -> "没有已完成的缓存"
+                                2 -> "没有未观看的离线视频"
+                                3 -> "没有正在看的离线视频"
+                                4 -> "没有看完的离线视频"
                                 else -> "暂无下载任务"
                             },
                             style = MaterialTheme.typography.bodyMedium,
@@ -425,6 +496,11 @@ internal fun DownloadListPageContent(
                 DownloadListItem(
                     curDownload = groupState,
                     item = item,
+                    watchInfo = if (item.is_completed) {
+                        item.watchInfo(offlineProgress)
+                    } else {
+                        null
+                    },
                     onClick = {
                         viewModel.toDetailPage(item)
                     },

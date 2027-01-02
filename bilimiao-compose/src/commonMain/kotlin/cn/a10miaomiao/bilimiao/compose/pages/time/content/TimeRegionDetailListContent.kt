@@ -22,6 +22,9 @@ import cn.a10miaomiao.bilimiao.compose.common.toPaddingValues
 import cn.a10miaomiao.bilimiao.compose.components.list.ListStateBox
 import cn.a10miaomiao.bilimiao.compose.components.list.SwipeToRefresh
 import cn.a10miaomiao.bilimiao.compose.components.video.VideoItemBox
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickActionsHost
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickTarget
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.rememberVideoQuickActionState
 import com.a10miaomiao.bilimiao.comm.entity.ResultInfo
 import com.a10miaomiao.bilimiao.comm.entity.region.RegionVideoInfo
 import com.a10miaomiao.bilimiao.comm.entity.region.RegionVideosRankInfo
@@ -188,6 +191,7 @@ fun TimeRegionDetailListContent(
     val listFinished by viewModel.list.finished.collectAsState()
     val listFail by viewModel.list.fail.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val quickActionState = rememberVideoQuickActionState()
 
     SwipeToRefresh(
         refreshing = isRefreshing,
@@ -214,7 +218,13 @@ fun TimeRegionDetailListContent(
                     duration = NumberUtil.converDuration(it.duration),
                     onClick = {
                         viewModel.toVideoDetail(it)
-                    }
+                    },
+                    quickActionState = quickActionState,
+                    quickActionTarget = VideoQuickTarget(
+                        id = it.bvid.ifBlank { it.id },
+                        title = it.title,
+                        cover = it.pic,
+                    ),
                 )
             }
             item(
@@ -230,6 +240,7 @@ fun TimeRegionDetailListContent(
                 }
             }
         }
+        VideoQuickActionsHost(quickActionState)
     }
 
 

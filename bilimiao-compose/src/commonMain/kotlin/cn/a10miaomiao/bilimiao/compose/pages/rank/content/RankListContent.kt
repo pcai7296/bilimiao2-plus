@@ -28,6 +28,9 @@ import cn.a10miaomiao.bilimiao.compose.common.navigation.PageNavigation
 import cn.a10miaomiao.bilimiao.compose.components.list.ListStateBox
 import cn.a10miaomiao.bilimiao.compose.components.list.SwipeToRefresh
 import cn.a10miaomiao.bilimiao.compose.components.video.VideoItemBox
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickActionsHost
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickTarget
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.rememberVideoQuickActionState
 import cn.a10miaomiao.bilimiao.compose.pages.mine.MyFollowViewModel
 import com.a10miaomiao.bilimiao.comm.network.BiliGRPCHttp
 import com.a10miaomiao.bilimiao.comm.store.FilterStore
@@ -138,6 +141,7 @@ internal fun RankListContent(
     val listFail by viewModel.list.fail.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val isLogin = userStore.isLogin()
+    val quickActionState = rememberVideoQuickActionState()
 
     SwipeToRefresh(
         refreshing = isRefreshing,
@@ -180,7 +184,13 @@ internal fun RankListContent(
                         damukuNum = item.danmaku.toString(),
                         onClick = {
                             viewModel.toVideoDetail(item)
-                        }
+                        },
+                        quickActionState = quickActionState,
+                        quickActionTarget = VideoQuickTarget(
+                            id = item.param,
+                            title = item.title,
+                            cover = item.cover,
+                        ),
                     )
                 }
             }
@@ -201,5 +211,6 @@ internal fun RankListContent(
                 }
             }
         }
+        VideoQuickActionsHost(quickActionState)
     }
 }

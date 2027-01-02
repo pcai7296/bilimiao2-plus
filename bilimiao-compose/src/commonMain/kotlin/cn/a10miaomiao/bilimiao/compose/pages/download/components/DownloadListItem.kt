@@ -20,8 +20,10 @@ import bilimiao.bilimiao_compose.generated.resources.Res
 import bilimiao.bilimiao_compose.generated.resources.bili_default_placeholder_img_tv
 import bilimiao.bilimiao_compose.generated.resources.bili_fail_placeholder_img_tv
 import cn.a10miaomiao.bilimiao.compose.common.download.entry.CurrentDownloadInfo
+import cn.a10miaomiao.bilimiao.compose.common.download.OfflineWatchStatus
 import cn.a10miaomiao.bilimiao.compose.pages.download.DownloadInfo
 import cn.a10miaomiao.bilimiao.compose.pages.download.DownloadType
+import cn.a10miaomiao.bilimiao.compose.pages.download.OfflineWatchInfo
 import cn.a10miaomiao.bilimiao.compose.pages.download.formatFileSize
 import coil3.compose.AsyncImage
 import com.a10miaomiao.bilimiao.comm.utils.UrlUtil
@@ -32,6 +34,7 @@ import org.jetbrains.compose.ui.tooling.preview.Preview
 fun DownloadListItem(
     curDownload: CurrentDownloadInfo?,
     item: DownloadInfo,
+    watchInfo: OfflineWatchInfo? = null,
     onClick: () -> Unit,
     onOpenOriginClick: (() -> Unit)? = null,
     onDeleteClick: (() -> Unit)? = null,
@@ -44,13 +47,18 @@ fun DownloadListItem(
         )
     var expandedMoreMenu by remember { mutableStateOf(false) }
 
+    val watchStatus = watchInfo?.status ?: OfflineWatchStatus.UNWATCHED
     val statusText = when {
-        item.is_completed -> "已完成"
+        item.is_completed -> watchStatus.label
         isActive -> curDownload?.statusText ?: "下载中"
         else -> "暂停中"
     }
     val statusColor = when {
-        item.is_completed -> MaterialTheme.colorScheme.primary
+        item.is_completed -> when (watchStatus) {
+            OfflineWatchStatus.UNWATCHED -> MaterialTheme.colorScheme.outline
+            OfflineWatchStatus.WATCHING -> MaterialTheme.colorScheme.tertiary
+            OfflineWatchStatus.FINISHED -> MaterialTheme.colorScheme.primary
+        }
         isFailed -> MaterialTheme.colorScheme.error
         isActive -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.outline
@@ -131,7 +139,7 @@ fun DownloadListItem(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(72.dp)
+                        .heightIn(min = 72.dp)
                         .padding(start = 12.dp, end = 4.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {

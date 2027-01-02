@@ -48,6 +48,9 @@ import cn.a10miaomiao.bilimiao.compose.common.toPaddingValues
 import cn.a10miaomiao.bilimiao.compose.components.list.ListStateBox
 import cn.a10miaomiao.bilimiao.compose.components.list.SwipeToRefresh
 import cn.a10miaomiao.bilimiao.compose.components.video.VideoItemBox
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickActionsHost
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickTarget
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.rememberVideoQuickActionState
 import cn.a10miaomiao.bilimiao.compose.pages.message.components.MessageItemBox
 import cn.a10miaomiao.bilimiao.compose.pages.web.WebPage
 import com.a10miaomiao.bilimiao.comm.datastore.SettingPreferences
@@ -223,6 +226,7 @@ internal fun HomePopularContent() {
     val listFinished by viewModel.list.finished.collectAsState()
     val listFail by viewModel.list.fail.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val quickActionState = rememberVideoQuickActionState()
 
     val listState = rememberLazyGridState()
     val emitter = localEmitter()
@@ -254,6 +258,14 @@ internal fun HomePopularContent() {
                 EntranceListBox(viewModel)
             }
             items(list, { it.base!!.idx }) {
+                val quickTarget = it.base?.let { base ->
+                    VideoQuickTarget(
+                        aid = base.args?.aid?.takeIf { aid -> aid > 0L },
+                        id = base.param,
+                        title = base.title,
+                        cover = base.cover,
+                    )
+                }
                 VideoItemBox(
                     modifier = Modifier.padding(
                         horizontal = 10.dp,
@@ -266,7 +278,9 @@ internal fun HomePopularContent() {
                     duration = it.coverRightText1,
                     onClick = {
                         viewModel.toVideoDetail(it)
-                    }
+                    },
+                    quickActionState = quickActionState,
+                    quickActionTarget = quickTarget,
                 )
             }
             item(
@@ -282,5 +296,6 @@ internal fun HomePopularContent() {
                 }
             }
         }
+        VideoQuickActionsHost(quickActionState)
     }
 }

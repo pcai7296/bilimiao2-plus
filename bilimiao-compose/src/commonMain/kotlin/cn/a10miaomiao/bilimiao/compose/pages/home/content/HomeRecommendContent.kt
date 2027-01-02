@@ -41,6 +41,9 @@ import cn.a10miaomiao.bilimiao.compose.components.list.ListStateBox
 import cn.a10miaomiao.bilimiao.compose.components.list.SwipeToRefresh
 import cn.a10miaomiao.bilimiao.compose.components.video.MiniVideoItemBox
 import cn.a10miaomiao.bilimiao.compose.components.video.VideoItemBox
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickActionsHost
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickTarget
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.rememberVideoQuickActionState
 import cn.a10miaomiao.bilimiao.compose.pages.bangumi.BangumiDetailPage
 
 import com.a10miaomiao.bilimiao.comm.datastore.SettingPreferences
@@ -184,6 +187,7 @@ internal fun HomeRecommendContent() {
     val listFail by viewModel.list.fail.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val listStyle by viewModel.listStyle.collectAsState()
+    val quickActionState = rememberVideoQuickActionState()
 
     val listState = rememberLazyGridState()
     val emitter = localEmitter()
@@ -213,6 +217,16 @@ internal fun HomeRecommendContent() {
             )
         ) {
             items(list, { it.idx }) {
+                val quickTarget = if (it.goto == "av" || it.goto == "vertical_av") {
+                    VideoQuickTarget(
+                        aid = it.args?.aid?.toLongOrNull(),
+                        id = it.param,
+                        title = it.title,
+                        cover = it.cover.orEmpty(),
+                    )
+                } else {
+                    null
+                }
                 if (listStyle == 0) {
                     VideoItemBox(
                         modifier = Modifier.padding(
@@ -227,7 +241,9 @@ internal fun HomeRecommendContent() {
                         duration = it.cover_right_text,
                         onClick = {
                             viewModel.toVideoDetail(it)
-                        }
+                        },
+                        quickActionState = quickActionState,
+                        quickActionTarget = quickTarget,
                     )
                 } else {
                     MiniVideoItemBox(
@@ -240,7 +256,9 @@ internal fun HomeRecommendContent() {
                         duration = it.cover_right_text,
                         onClick = {
                             viewModel.toVideoDetail(it)
-                        }
+                        },
+                        quickActionState = quickActionState,
+                        quickActionTarget = quickTarget,
                     )
                 }
             }
@@ -257,5 +275,6 @@ internal fun HomeRecommendContent() {
                 }
             }
         }
+        VideoQuickActionsHost(quickActionState)
     }
 }

@@ -37,6 +37,9 @@ import cn.a10miaomiao.bilimiao.compose.assets.bilimiaoicons.common.Danmukunum
 import cn.a10miaomiao.bilimiao.compose.assets.bilimiaoicons.common.Playnum
 import cn.a10miaomiao.bilimiao.compose.assets.bilimiaoicons.common.Upper
 import cn.a10miaomiao.bilimiao.compose.components.miao.MiaoCard
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickActionState
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickTarget
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoRadialMenuBox
 import com.a10miaomiao.bilimiao.comm.utils.NumberUtil
 import com.a10miaomiao.bilimiao.comm.utils.UrlUtil
 import coil3.compose.AsyncImage
@@ -54,124 +57,131 @@ fun MiniVideoItemBox(
     duration: String? = null,
     isHtml: Boolean = false,
     onClick: () -> Unit,
+    quickActionState: VideoQuickActionState? = null,
+    quickActionTarget: VideoQuickTarget? = null,
 ) {
-    MiaoCard(
+    VideoRadialMenuBox(
         modifier = modifier,
-        onClick = onClick,
+        target = quickActionTarget,
+        state = quickActionState,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(672f / 378f)
+        MiaoCard(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onClick,
         ) {
-            if (pic != null) {
-                AsyncImage(
-                    model = UrlUtil.autoHttps(pic) + "@672w_378h_1c_",
-                    contentScale = ContentScale.Crop,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    placeholder = painterResource(Res.drawable.bili_default_placeholder_img_tv),
-                    error = painterResource(Res.drawable.bili_fail_placeholder_img_tv),
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .background(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black),
-                        )
-                    )
-                    .padding(5.dp)
-            ) {
-                if (playNum != null && damukuNum != null) {
-                    Icon(
-                        modifier = Modifier.size(16.dp),
-                        tint = Color.White,
-                        imageVector = BilimiaoIcons.Common.Playnum,
-                        contentDescription = "播放量"
-                    )
-                    Text(
-                        modifier = Modifier.padding(start = 2.dp),
-                        text = NumberUtil.converString(playNum),
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Icon(
-                        modifier = Modifier.size(16.dp),
-                        tint = Color.White,
-                        imageVector = BilimiaoIcons.Common.Danmukunum,
-                        contentDescription = "弹幕数"
-                    )
-                    Text(
-                        modifier = Modifier.padding(start = 2.dp),
-                        text = damukuNum,
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                if (duration != null) {
-                    Text(
-                        modifier = Modifier.padding(start = 2.dp)
-                            .semantics {
-                                contentDescription = "视频时长：$duration"
-                            },
-                        text = duration,
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        }
-        if (title != null) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                    .heightIn(min = 40.dp)
-                    .zIndex(-1f),
+                    .aspectRatio(672f / 378f)
             ) {
-                Text(
-                    text = title,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    style = MaterialTheme.typography.titleSmall,
-                )
+                if (pic != null) {
+                    AsyncImage(
+                        model = UrlUtil.autoHttps(pic) + "@672w_378h_1c_",
+                        contentScale = ContentScale.Crop,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        placeholder = painterResource(Res.drawable.bili_default_placeholder_img_tv),
+                        error = painterResource(Res.drawable.bili_fail_placeholder_img_tv),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .background(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black),
+                            )
+                        )
+                        .padding(5.dp)
+                ) {
+                    if (playNum != null && damukuNum != null) {
+                        Icon(
+                            modifier = Modifier.size(16.dp),
+                            tint = Color.White,
+                            imageVector = BilimiaoIcons.Common.Playnum,
+                            contentDescription = "播放量"
+                        )
+                        Text(
+                            modifier = Modifier.padding(start = 2.dp),
+                            text = NumberUtil.converString(playNum),
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Icon(
+                            modifier = Modifier.size(16.dp),
+                            tint = Color.White,
+                            imageVector = BilimiaoIcons.Common.Danmukunum,
+                            contentDescription = "弹幕数"
+                        )
+                        Text(
+                            modifier = Modifier.padding(start = 2.dp),
+                            text = damukuNum,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (duration != null) {
+                        Text(
+                            modifier = Modifier.padding(start = 2.dp)
+                                .semantics {
+                                    contentDescription = "视频时长：$duration"
+                                },
+                            text = duration,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
             }
-        }
-        if (upperName != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    imageVector = BilimiaoIcons.Common.Upper,
-                    contentDescription = "UP主",
-                )
+            if (title != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .heightIn(min = 40.dp)
+                        .zIndex(-1f),
+                ) {
+                    Text(
+                        text = title,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+            }
+            if (upperName != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        imageVector = BilimiaoIcons.Common.Upper,
+                        contentDescription = "UP主",
+                    )
+                    Text(
+                        modifier = Modifier.padding(start = 2.dp),
+                        text = upperName,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            if (remark != null) {
                 Text(
-                    modifier = Modifier.padding(start = 2.dp),
-                    text = upperName,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    text = NumberUtil.converString(remark),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
-        if (remark != null) {
-            Text(
-                modifier = Modifier.fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                text = NumberUtil.converString(remark),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
     }
-
 }

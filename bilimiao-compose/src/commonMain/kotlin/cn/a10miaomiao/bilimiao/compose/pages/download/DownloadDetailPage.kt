@@ -29,6 +29,7 @@ import bilimiao.bilimiao_compose.generated.resources.bili_fail_placeholder_img_t
 import cn.a10miaomiao.bilimiao.compose.base.ComposePage
 import cn.a10miaomiao.bilimiao.compose.common.diViewModel
 import cn.a10miaomiao.bilimiao.compose.common.download.DownloadManager
+import cn.a10miaomiao.bilimiao.compose.common.download.OfflineWatchProgressStore
 import cn.a10miaomiao.bilimiao.compose.common.download.createLocalPlayerSource
 import cn.a10miaomiao.bilimiao.compose.common.download.entry.CurrentDownloadInfo
 import cn.a10miaomiao.bilimiao.compose.common.localContentInsets
@@ -181,6 +182,7 @@ internal class DownloadDetailPageViewModel(
         val info = downloadInfo.value ?: return
         val wasLast = downloadItems.value.size <= 1
         suppressEmptyError = true
+        OfflineWatchProgressStore.remove(listOf(item.dir_path))
         downloadManager.deleteDownload(info.dir_path, item.dir_path)
         GlobalToaster.show("已删除：${info.title} - ${item.title}")
         if (wasLast) {
@@ -191,6 +193,7 @@ internal class DownloadDetailPageViewModel(
     fun deleteAll() {
         val info = downloadInfo.value ?: return
         suppressEmptyError = true
+        OfflineWatchProgressStore.remove(downloadItems.value.map { it.dir_path })
         downloadItems.value.forEach { item ->
             downloadManager.deleteDownload(info.dir_path, item.dir_path)
         }

@@ -41,6 +41,9 @@ import cn.a10miaomiao.bilimiao.compose.common.navigation.PageNavigation
 import cn.a10miaomiao.bilimiao.compose.common.toPaddingValues
 import cn.a10miaomiao.bilimiao.compose.components.list.ListStateBox
 import cn.a10miaomiao.bilimiao.compose.components.list.SwipeToRefresh
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickActionsHost
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickTarget
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.rememberVideoQuickActionState
 import cn.a10miaomiao.bilimiao.compose.pages.search.components.SearchItemCard
 import com.a10miaomiao.bilimiao.comm.utils.NumberUtil
 import com.a10miaomiao.bilimiao.comm.mypage.MenuActions
@@ -274,6 +277,7 @@ internal fun SearchByTypeContent(
     val listFinished by viewModel.list.finished.collectAsState()
     val listFail by viewModel.list.fail.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val quickActionState = rememberVideoQuickActionState()
 
     val listState = rememberLazyGridState()
     val emitter = localEmitter()
@@ -308,7 +312,17 @@ internal fun SearchByTypeContent(
                         cardItem,
                         onClick = {
                             viewModel.toDetailPage(it)
-                        }
+                        },
+                        quickActionState = quickActionState,
+                        quickActionTarget = if (cardItem is CardItem.Av) {
+                            VideoQuickTarget(
+                                id = it.param,
+                                title = cardItem.value.title,
+                                cover = cardItem.value.cover,
+                            )
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -325,6 +339,7 @@ internal fun SearchByTypeContent(
                 }
             }
         }
+        VideoQuickActionsHost(quickActionState)
     }
 
 }

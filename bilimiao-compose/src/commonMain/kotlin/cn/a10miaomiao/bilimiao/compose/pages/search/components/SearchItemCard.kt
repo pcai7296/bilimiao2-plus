@@ -7,12 +7,16 @@ import androidx.compose.ui.unit.dp
 import bilibili.polymer.app.search.v1.Item.CardItem
 import cn.a10miaomiao.bilimiao.compose.components.bangumi.BangumiItemBox
 import cn.a10miaomiao.bilimiao.compose.components.video.VideoItemBox
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickActionState
+import cn.a10miaomiao.bilimiao.compose.components.video.quickaction.VideoQuickTarget
 import com.a10miaomiao.bilimiao.comm.utils.NumberUtil
 
 @Composable
 internal fun SearchItemCard(
     cardItem: CardItem<*>,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    quickActionState: VideoQuickActionState? = null,
+    quickActionTarget: VideoQuickTarget? = null,
 ) {
     when (cardItem) {
         is CardItem.Av -> {
@@ -29,7 +33,9 @@ internal fun SearchItemCard(
                 damukuNum = NumberUtil.converString(avItem.danmaku),
                 duration = avItem.duration,
                 isHtml = true,
-                onClick = onClick
+                onClick = onClick,
+                quickActionState = quickActionState,
+                quickActionTarget = quickActionTarget,
             )
         }
         is CardItem.Bangumi -> {

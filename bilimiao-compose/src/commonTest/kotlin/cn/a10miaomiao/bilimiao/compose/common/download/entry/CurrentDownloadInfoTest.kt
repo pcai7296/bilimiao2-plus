@@ -54,7 +54,7 @@ class CurrentDownloadInfoTest {
             info(CurrentDownloadInfo.STATUS_GET_PLAYURL).statusText,
         )
         assertEquals(
-            "正在下载音频",
+            "正在下载音频 0.00%",
             info(CurrentDownloadInfo.STATUS_AUDIO_DOWNLOADING).statusText,
         )
     }

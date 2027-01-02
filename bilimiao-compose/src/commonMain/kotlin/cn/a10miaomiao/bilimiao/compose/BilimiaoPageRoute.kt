@@ -16,6 +16,7 @@ import cn.a10miaomiao.bilimiao.compose.pages.community.ReplyDetailListPage
 import cn.a10miaomiao.bilimiao.compose.pages.download.DownloadBangumiCreatePage
 import cn.a10miaomiao.bilimiao.compose.pages.download.DownloadDetailPage
 import cn.a10miaomiao.bilimiao.compose.pages.download.DownloadListPage
+import cn.a10miaomiao.bilimiao.compose.pages.download.DownloadStatisticsPage
 import cn.a10miaomiao.bilimiao.compose.pages.dynamic.DynamicDetailPage
 import cn.a10miaomiao.bilimiao.compose.pages.dynamic.DynamicOpusPage
 import cn.a10miaomiao.bilimiao.compose.pages.dynamic.DynamicPage
@@ -108,6 +109,7 @@ object BilimiaoPageRoute {
         scope.entry<DownloadListPage> { it.Content() }
         scope.entry<DownloadDetailPage> { it.Content() }
         scope.entry<DownloadBangumiCreatePage> { it.Content() }
+        scope.entry<DownloadStatisticsPage> { it.Content() }
 
         // filter
         scope.entry<FilterSettingPage> { it.Content() }
